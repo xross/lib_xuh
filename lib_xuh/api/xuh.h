@@ -63,6 +63,14 @@ int XUH_InTransfer_Complete(XUH_Ep ep);
  * completed, or 0 if it is still pending. */
 int XUH_InTransfer_WaitFor(XUH_Ep ep, unsigned ticks, REFERENCE_PARAM(int, result));
 
+/* Wait up to `ticks` reference clock ticks for whichever of the transfers
+ * started on `a` and `b` completes first. Returns 1, with 0 (for `a`) or 1
+ * (for `b`) in `*which` and the result of XUH_InTransfer() in `*result`, or
+ * 0 if both are still pending. The other transfer stays armed. Both slots
+ * must have a transfer started. */
+int XUH_InTransfer_WaitForEither(XUH_Ep a, XUH_Ep b, unsigned ticks,
+                                 REFERENCE_PARAM(unsigned, which), REFERENCE_PARAM(int, result));
+
 /* Send one packet. `buffer` must be word aligned. Return 0, or a negative
  * XUH_XFER_ERR_ code. */
 int XUH_OutTransfer(XUH_Ep ep, unsigned char buffer[], unsigned length);
