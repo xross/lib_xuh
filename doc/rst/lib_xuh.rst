@@ -150,6 +150,8 @@ transfer without waiting; ``XUH_InTransfer_Complete()`` then waits for it, or
 ``XUH_InTransfer_WaitFor()`` waits for a given number of reference clock
 ticks and reports whether it completed. A transfer that has not completed
 stays armed: complete it before starting another on the same slot.
+``XUH_InTransfer_WaitForEither()`` waits in the same way for whichever of two
+started transfers completes first, and leaves the other armed.
 
 Mass storage
 ============
@@ -208,6 +210,11 @@ The driver moves whole HCI packets:
   reference clock ticks or, with ``XUH_BT_WAIT_FOREVER``, without limit. A
   wait that times out keeps any part of a packet already received.
 * ``XUH_Bt_SendAcl()`` sends an ACL packet.
+* ``XUH_Bt_Receive()`` receives whichever packet arrives first, an event or
+  ACL data, and reports its type. It keeps both IN endpoints armed, so one
+  direction never waits on the other: this is the receive side of a
+  transport for a Bluetooth host stack. Sends are synchronous, so a stack can
+  always send.
 
 .. code-block:: c
 
@@ -358,9 +365,11 @@ app_xuh_bt
 
 ``examples/app_xuh_bt`` brings up a USB Bluetooth adapter. It loads the
 Realtek firmware patch if the firmware files were given when the build was
-configured, resets the controller, prints its version and address, then scans
-for Bluetooth LE devices for 10 s and lists each one once, with its name if it
-advertises one. Without the firmware files it uses the controller's ROM
+configured, resets the controller and prints its version and address. It then
+puts the controller in local loopback mode and sends a 100-byte ACL packet,
+which travels as two USB packets each way, and checks that the same data
+comes back. Last, it scans for Bluetooth LE devices for 10 s and lists each
+one once, with its name if it advertises one. Without the firmware files it uses the controller's ROM
 firmware, which for an RTL8761BU is enough for this example.
 
 The firmware files are not in this repository. Give their paths when
@@ -379,6 +388,7 @@ With an ASUS USB-BT500 the output has this form (addresses shortened)::
     Realtek RTL8761B: ROM version 1, 30210 bytes of firmware 0xdfc6d922 loaded in 120 commands
     HCI version 0x0a revision 0xdfc6, LMP version 0x0a subversion 0xd922, manufacturer 0x005d
     BD_ADDR b0:82:...
+    ACL loopback: 100 bytes sent and received back on handle 0x001
     LE scan for 10 s:
       LE 4d:ab:... (random) RSSI -48 dBm
       LE 28:6b:... (public) RSSI -92 dBm "Fridge"

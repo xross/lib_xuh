@@ -55,7 +55,8 @@ Features
 * Bluetooth HCI class driver: commands, events and ACL data
 * Firmware patch loading for Realtek RTL8761B USB Bluetooth controllers
 * Basic USB mass storage example and read-rate benchmark
-* USB Bluetooth example: firmware loading, controller address and LE scan
+* USB Bluetooth example: firmware loading, controller address, ACL loopback
+  and LE scan
 * Separate USB mass storage media player application
 * Support for mass storage devices with filesystem access (provided by FatFs)
 

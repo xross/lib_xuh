@@ -74,7 +74,9 @@ Hardware test
 
 ``test_bt_hardware`` runs ``examples/app_xuh_bt`` on an XK-EVK-XU316 with a
 Realtek RTL8761BU USB Bluetooth adapter (an ASUS USB-BT500) in its USB host
-port. It is skipped unless ``--adapter-id`` names the board's XTAG. Configure
+port, and checks the adapter, the firmware load, the controller's address, an
+ACL packet looped back through the controller and the LE scan. It is skipped
+unless ``--adapter-id`` names the board's XTAG. Configure
 the example first, with the firmware files if they are to be loaded; the
 default build directory is ``build-bt``::
 
