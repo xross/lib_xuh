@@ -22,6 +22,7 @@ class BtExampleTester:
             r"^USB device 0b05:190e, full speed, \d+ interface\(s\)$",
             r"^HCI version 0x[0-9a-f]{2} revision 0x[0-9a-f]{4}, ",
             r"^BD_ADDR ([0-9a-f]{2}:){5}[0-9a-f]{2}$",
+            r"^ACL loopback: \d+ bytes sent and received back on handle 0x[0-9a-f]{3}$",
             r"^LE scan: \d+ device\(s\), \d+ report\(s\)$",
             r"^Done$",
         ]
@@ -46,7 +47,8 @@ class BtExampleTester:
 
 
 def test_bt_example_on_hardware(request, adapter_id):
-    """Enumerate the adapter at full speed, load its firmware, read its address and scan."""
+    """Enumerate the adapter at full speed, load its firmware, read its address, loop ACL
+    data back through the controller and scan."""
     import Pyxrun  # Needs the XTC Tools environment
 
     build_dir = request.config.getoption("--bt-build-dir").resolve()

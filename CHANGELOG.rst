@@ -28,6 +28,8 @@ UNRELEASED
     transfers completes first
   * ADDED:     XUH_Bt_Receive(): receive whichever HCI packet, event or ACL
     data, arrives first
+  * ADDED:     app_xuh_bt checks ACL data in both directions through the
+    controller's local loopback mode
   * CHANGED:   Channel slots are served round robin, and OUT slot 3 is served
   * CHANGED:   Only start-of-frame packets are sent for 20 ms after the reset
   * CHANGED:   XUH_Manager() uses fast mode during each transaction
