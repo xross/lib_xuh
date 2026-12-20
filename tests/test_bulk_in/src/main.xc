@@ -23,6 +23,11 @@ static void check_bulk_in(chanend c_out[1], chanend c_in[2])
     /* Allow space for packet/CRC staging, but not writes outside that storage. */
     for (unsigned i = 0; i < 4; ++i) assert(storage.bytes[i] == 0xa7);
     for (unsigned i = 16; i < sizeof(storage.bytes); ++i) assert(storage.bytes[i] == 0xa7);
+    /* Stay up while the device peer checks that the slot is not polled again */
+    timer t;
+    unsigned time;
+    t :> time;
+    t when timerafter(time + 60000) :> void; // 600 us
     printstr("PASS: bulk IN slot=1 endpoint=4 address=5 bytes=7 guards intact\n");
     _Exit(0);
 }

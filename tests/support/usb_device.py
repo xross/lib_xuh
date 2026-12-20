@@ -5,7 +5,9 @@ All waits are bounded in simulated time; pytest also bounds the simulator proces
 """
 from Pyxsim import SimThread
 
-from .usb_packets import ACK, DATA0, IN, SOF, crc5, data_packet, token
+from .usb_packets import ACK, DATA0, IN, SOF, crc5, crc16, data_packet, token
+
+OUT, DATA1 = 0xe1, 0x4b
 
 
 class BulkInDevice(SimThread):
@@ -99,4 +101,39 @@ class BulkInDevice(SimThread):
         assert packet == expected, f"IN token mismatch: {packet.hex()} != {expected.hex()}"
         self.send(data_packet(DATA0, self.payload))
         assert self.receive(timeout_us=10) == bytes((ACK,)), "Host did not ACK DATA0"
+        # The transfer is complete: the host must not poll the endpoint again
+        # until the application starts another transfer.
+        for _ in range(3):
+            packet = self.receive()
+            assert packet[0] == SOF, f"Host sent {packet.hex()} after the transfer completed"
         print("PASS: USB device checked IN token, DATA0 response and host ACK")
+
+
+class BulkOutDevice(BulkInDevice):
+    """Receives OUT packets on one endpoint, checks each and ACKs it."""
+
+    def __init__(self, clock, address, endpoint, payloads):
+        super().__init__(clock, address, endpoint, payload=b"")
+        self.payloads = payloads
+
+    def next_token(self):
+        for _ in range(16):
+            packet = self.receive()
+            if packet[0] != SOF:
+                return packet
+        raise AssertionError("Host sent SOFs but no OUT transaction")
+
+    def run(self):
+        self.attach()
+        pid = DATA0
+        for payload in self.payloads:
+            packet = self.next_token()
+            expected = token(OUT, self.address, self.endpoint)
+            assert packet == expected, f"OUT token mismatch: {packet.hex()} != {expected.hex()}"
+            data = self.receive(timeout_us=10)
+            assert data[0] == pid, f"{len(payload)} bytes: data PID {data[0]:02x} != {pid:02x}"
+            assert data[1:-2] == payload, f"{len(payload)} bytes: data {data[1:-2].hex()} != {payload.hex()}"
+            assert int.from_bytes(data[-2:], "little") == crc16(payload), f"{len(payload)} bytes: CRC16"
+            self.send(bytes((ACK,)))
+            pid = DATA1 if pid == DATA0 else DATA0
+        print(f"PASS: USB device checked {len(self.payloads)} OUT packets and their CRC16")
