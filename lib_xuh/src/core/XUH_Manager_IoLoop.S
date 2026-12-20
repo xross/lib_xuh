@@ -402,8 +402,8 @@ TxTail1s:
     shl 		r8, r8, 8                       // Concat PID and Data
     or  		r11, r11, r8
     shr 		r8, r8, 8
-    crc8        r7, r4, r8, r9
-    crc32       r7, r6, r9               		// r5: 0
+    crc8        r7, r10, r8, r9                 // r10: discarded; r4 is the EP structure
+    crc32       r7, r6, r9               		// r6: 0
     not         r7, r7
 
 XUD_IN_TxPid_TailS1:
