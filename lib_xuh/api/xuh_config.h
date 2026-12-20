@@ -44,6 +44,12 @@
 #define XUH_MSC_FATFS 0
 #endif
 
+/* Reference clock ticks that XUH_Bt_Command() waits for a command's
+ * completion. */
+#ifndef XUH_BT_COMMAND_TIMEOUT_TICKS
+#define XUH_BT_COMMAND_TIMEOUT_TICKS 100000000 /* 1 s */
+#endif
+
 /* 1: print each mass storage command and its stages. */
 #ifndef XUH_MSC_TRACE
 #define XUH_MSC_TRACE 0

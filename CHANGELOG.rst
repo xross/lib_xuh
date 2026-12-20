@@ -19,6 +19,7 @@ UNRELEASED
   * ADDED:     XUH_InTransfer_Start(), XUH_InTransfer_Complete() and
     XUH_InTransfer_WaitFor(): an IN transfer that can be waited for with a
     timeout
+  * ADDED:     USB Bluetooth HCI class driver (xuh_bt.h)
   * CHANGED:   Channel slots are served round robin, and OUT slot 3 is served
   * CHANGED:   Only start-of-frame packets are sent for 20 ms after the reset
   * CHANGED:   XUH_Manager() uses fast mode during each transaction
@@ -38,6 +39,9 @@ UNRELEASED
     bytes or more whose length is 1 or 2 more than a multiple of 4
   * FIXED:     The high-speed transport faulted after sending a 1-byte OUT
     packet
+  * Changes to dependencies:
+
+    - lib_logging: Added dependency 3.3.2
 
 0.1.0
 -----
