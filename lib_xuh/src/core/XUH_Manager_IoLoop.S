@@ -240,8 +240,8 @@ XUD_IN_TxCrc_Tail0:
 .align 64
 .skip 0
 TxTail1:
-    ldw         r6, r8[r4]                      // Load first data word
-    add         r4, r4, 1                       // Buffer index increment
+    ldw         r6, r8[r3]                      // Load first data word
+    add         r3, r3, 1                       // Buffer index increment
     // in       r6, res[r5]                     // Get data word
     // testct   r8, res[r5]
 XUD_IN_TxPid_Tail1:
@@ -249,22 +249,22 @@ XUD_IN_TxPid_Tail1:
     out      res[TXD], r6
     crc32         r7, r6, r9
     //testct   r8, res[r5]
-    bf            r4, TxLoop1End
+    bf            r3, TxLoop1End
 TxLoop1:
     //in       r6, res[r5]                      // Get data word
     //testct   r11, res[r5]
-    ldw         r6, r8[r4]                      // Load last data word
-    add         r4, r4, 1
+    ldw         r6, r8[r3]                      // Load last data word
+    add         r3, r3, 1
     out         res[TXD], r6
     crc32       r7, r6, r9
-    bt          r4, TxLoop1
+    bt          r3, TxLoop1
 TxLoop1End:
     //inct        r6, res[r5]                     // Input end of stream token
     //in          r6, res[r5]                     // Input tail data
-    ldw         r6, r8[r4]                      // Load last data word
+    ldw         r6, r8[r3]                      // Load last data word
     outpw       res[TXD], r6, 8
     crc8        r7, r6, r6, r9
-    crc32       r7, r4, r9                      // r4: 0 (from bf)
+    crc32       r7, r3, r9                      // r3: 0 (from bf)
     not         r7, r7
 
 XUD_IN_TxCrc_Tail1:
@@ -275,26 +275,26 @@ XUD_IN_TxCrc_Tail1:
 .align 64
 .skip 0
 TxTail2:
-    ldw         r6, r8[r4]                        // Load first data word
+    ldw         r6, r8[r3]                        // Load first data word
     crc32       r7, r6, r9
 XUD_IN_TxPid_Tail2:
     outpw       res[TXD], r11, 8                   // Out PID
     out         res[TXD], r6
-    add         r4, r4, 1
-    bf          r4, TxLoop2End
+    add         r3, r3, 1
+    bf          r3, TxLoop2End
 TxLoop2:
-    ldw         r6, r8[r4]                        // Load first data word
-    add         r4, r4, 1
+    ldw         r6, r8[r3]                        // Load first data word
+    add         r3, r3, 1
     crc32       r7, r6, r9
     out         res[TXD], r6
-    bt          r4, TxLoop2
+    bt          r3, TxLoop2
 
 TxLoop2End:
-    ldw         r6, r8[r4]                      // Load tail
+    ldw         r6, r8[r3]                      // Load tail
     crc8        r7, r11, r6, r9
     outpw       res[TXD], r6, 16
     crc8        r7, r11, r11, r9
-    crc32       r7, r4, r9                      // r4: 0 (from bf)
+    crc32       r7, r3, r9                      // r3: 0 (from bf)
     not         r7, r7
 
 XUD_IN_TxCrc_Tail2:
