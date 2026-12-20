@@ -16,6 +16,9 @@ UNRELEASED
   * ADDED:     Simulator tests of full-speed transfers, of every answer a device
     can give, of every channel slot getting its turn, and of high-speed timing
     with other logical cores busy
+  * ADDED:     XUH_InTransfer_Start(), XUH_InTransfer_Complete() and
+    XUH_InTransfer_WaitFor(): an IN transfer that can be waited for with a
+    timeout
   * CHANGED:   Channel slots are served round robin, and OUT slot 3 is served
   * CHANGED:   Only start-of-frame packets are sent for 20 ms after the reset
   * CHANGED:   XUH_Manager() uses fast mode during each transaction
