@@ -26,6 +26,8 @@ UNRELEASED
     USB-BT500, and a hardware test of it
   * ADDED:     XUH_InTransfer_WaitForEither(): wait for whichever of two IN
     transfers completes first
+  * ADDED:     XUH_Bt_Receive(): receive whichever HCI packet, event or ACL
+    data, arrives first
   * CHANGED:   Channel slots are served round robin, and OUT slot 3 is served
   * CHANGED:   Only start-of-frame packets are sent for 20 ms after the reset
   * CHANGED:   XUH_Manager() uses fast mode during each transaction

@@ -55,6 +55,77 @@ static unsigned packet_total(const stream_t *s)
     return EVENT_HEADER_BYTES + h[1];
 }
 
+static void arm(stream_t *s)
+{
+    if (!*s->armed) {
+        XUH_InTransfer_Start(s->ep, s->packet);
+        *s->armed = 1;
+    }
+}
+
+/* Add the USB packet that a completed IN transfer, with result `result`,
+ * received on stream `s` to the HCI packet being reassembled. When that is
+ * complete, copy it (truncated to `size`) to `out`, store its length in
+ * `*length` and set `*done`. */
+static XUH_Status accept(stream_t *s, int result, uint8_t *out, unsigned size,
+                         unsigned *length, int *done)
+{
+    *s->armed = 0;
+    *done = 0;
+    if (result < 0) {
+        *s->assembled = 0;
+        debug_printf("XUH_BT: %s IN failed (%d)\n", s->acl ? "ACL" : "event", result);
+        return XUH_Host_TransferStatus(result);
+    }
+    unsigned count = (unsigned)result;
+    /* A transfer that is a whole number of packets ends with a zero-length
+     * packet, after the HCI packet is complete: skip it. */
+    if (count == 0 && *s->assembled == 0) return XUH_OK;
+    if (count > s->packetSize || count > s->capacity - *s->assembled) {
+        *s->assembled = 0;
+        debug_printf("XUH_BT: %s packet overflow\n", s->acl ? "ACL" : "event");
+        return XUH_ERR_PROTOCOL;
+    }
+    memcpy(s->assembly + *s->assembled, s->packet, count);
+    *s->assembled = (uint16_t)(*s->assembled + count);
+
+    if (*s->assembled >= s->headerBytes) {
+        unsigned total = packet_total(s);
+        if (total > s->capacity) {
+            *s->assembled = 0;
+            return XUH_ERR_NO_RESOURCE;
+        }
+        if (*s->assembled >= total) {
+            /* A USB transfer carries one HCI packet */
+            XUH_Status status = *s->assembled == total ? XUH_OK : XUH_ERR_PROTOCOL;
+            unsigned copy = total < size ? total : size;
+            memcpy(out, s->assembly, copy);
+            *length = copy;
+            *s->assembled = 0;
+            *done = 1;
+            return status;
+        }
+    }
+    if (count < s->packetSize) {
+        /* A short packet ends the transfer before the HCI packet did */
+        debug_printf("XUH_BT: %s packet truncated after %d bytes\n", s->acl ? "ACL" : "event",
+                     *s->assembled);
+        *s->assembled = 0;
+        return XUH_ERR_PROTOCOL;
+    }
+    return XUH_OK;
+}
+
+/* Reference clock ticks remaining until `deadline`, or 0 if it has passed */
+static unsigned remaining_ticks(uint32_t deadline)
+{
+    int32_t remaining = (int32_t)(deadline - get_reference_time());
+    return remaining > 0 ? (unsigned)remaining : 0;
+}
+
+/* Longest single wait while waiting forever: well inside the timer's range */
+#define WAIT_FOREVER_SLICE_TICKS 100000000u /* 1 s */
+
 static XUH_Status read_packet(stream_t *s, uint8_t *out, unsigned size, unsigned *length,
                               unsigned timeoutTicks)
 {
@@ -62,64 +133,19 @@ static XUH_Status read_packet(stream_t *s, uint8_t *out, unsigned size, unsigned
 
     *length = 0;
     while (1) {
-        int result;
+        int result, done;
+        XUH_Status status;
 
-        if (!*s->armed) {
-            XUH_InTransfer_Start(s->ep, s->packet);
-            *s->armed = 1;
-        }
+        arm(s);
         if (timeoutTicks == XUH_BT_WAIT_FOREVER) {
             result = XUH_InTransfer_Complete(s->ep);
         } else {
-            int32_t remaining = (int32_t)(deadline - get_reference_time());
-            if (remaining <= 0 ||
-                !XUH_InTransfer_WaitFor(s->ep, (unsigned)remaining, &result))
+            unsigned ticks = remaining_ticks(deadline);
+            if (!ticks || !XUH_InTransfer_WaitFor(s->ep, ticks, &result))
                 return XUH_ERR_TIMEOUT; /* Still armed, partial packet kept */
         }
-        *s->armed = 0;
-
-        if (result < 0) {
-            *s->assembled = 0;
-            debug_printf("XUH_BT: %s IN failed (%d)\n", s->acl ? "ACL" : "event", result);
-            return XUH_Host_TransferStatus(result);
-        }
-        unsigned count = (unsigned)result;
-        /* A transfer that is a whole number of packets ends with a
-         * zero-length packet, after the HCI packet is complete: skip it. */
-        if (count == 0 && *s->assembled == 0) continue;
-        if (count > s->packetSize || count > s->capacity - *s->assembled) {
-            *s->assembled = 0;
-            debug_printf("XUH_BT: %s packet overflow\n", s->acl ? "ACL" : "event");
-            return XUH_ERR_PROTOCOL;
-        }
-        memcpy(s->assembly + *s->assembled, s->packet, count);
-        *s->assembled = (uint16_t)(*s->assembled + count);
-
-        if (*s->assembled >= s->headerBytes) {
-            unsigned total = packet_total(s);
-            if (total > s->capacity) {
-                *s->assembled = 0;
-                return XUH_ERR_NO_RESOURCE;
-            }
-            if (*s->assembled >= total) {
-                /* A USB transfer carries one HCI packet */
-                XUH_Status status = *s->assembled == total ? XUH_OK : XUH_ERR_PROTOCOL;
-                unsigned copy = total < size ? total : size;
-                memcpy(out, s->assembly, copy);
-                *length = copy;
-                *s->assembled = 0;
-                return status;
-            }
-        }
-        if (count < s->packetSize) {
-            /* A short packet ends the transfer before the HCI packet did */
-            debug_printf("XUH_BT: %s packet truncated: %d of %d bytes, last USB packet %d: "
-                         "%x %x %x %x\n", s->acl ? "ACL" : "event", *s->assembled,
-                         *s->assembled >= s->headerBytes ? packet_total(s) : 0, count,
-                         s->assembly[0], s->assembly[1], s->assembly[2], s->assembly[3]);
-            *s->assembled = 0;
-            return XUH_ERR_PROTOCOL;
-        }
+        status = accept(s, result, out, size, length, &done);
+        if (status != XUH_OK || done) return status;
     }
 }
 
@@ -195,6 +221,38 @@ XUH_Status XUH_Bt_ReadAcl(XUH_Bt *bt, uint8_t *packet, unsigned size, unsigned *
 {
     stream_t s = acl_stream(bt);
     return read_packet(&s, packet, size, length, timeoutTicks);
+}
+
+XUH_Status XUH_Bt_Receive(XUH_Bt *bt, uint8_t *type, uint8_t *packet, unsigned size,
+                          unsigned *length, unsigned timeoutTicks)
+{
+    stream_t streams[2] = {event_stream(bt), acl_stream(bt)};
+    const uint8_t types[2] = {XUH_BT_PACKET_EVENT, XUH_BT_PACKET_ACL};
+    uint32_t deadline = get_reference_time() + timeoutTicks;
+
+    *length = 0;
+    while (1) {
+        unsigned which, ticks;
+        int result, done;
+        XUH_Status status;
+
+        /* Both endpoints stay armed, so neither direction waits for the other */
+        arm(&streams[0]);
+        arm(&streams[1]);
+        if (timeoutTicks == XUH_BT_WAIT_FOREVER) {
+            ticks = WAIT_FOREVER_SLICE_TICKS;
+        } else {
+            ticks = remaining_ticks(deadline);
+            if (!ticks) return XUH_ERR_TIMEOUT;
+        }
+        if (!XUH_InTransfer_WaitForEither(bt->eventIn, bt->aclIn, ticks, &which, &result))
+            continue; /* Checked against the deadline above */
+        status = accept(&streams[which], result, packet, size, length, &done);
+        if (done || status != XUH_OK) {
+            *type = types[which];
+            return status;
+        }
+    }
 }
 
 XUH_Status XUH_Bt_Command(XUH_Bt *bt, unsigned opcode, const uint8_t *params, unsigned length,

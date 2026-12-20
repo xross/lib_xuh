@@ -48,6 +48,11 @@
 #define XUH_BT_OP_READ_LOCAL_VERSION 0x1001
 #define XUH_BT_OP_READ_BD_ADDR      0x1009
 
+/* HCI packet types, numbered as in the UART transport (H4) */
+#define XUH_BT_PACKET_COMMAND    0x01
+#define XUH_BT_PACKET_ACL        0x02
+#define XUH_BT_PACKET_EVENT      0x04
+
 /* Wait forever, in place of a timeout */
 #define XUH_BT_WAIT_FOREVER      0
 
@@ -106,6 +111,17 @@ XUH_Status XUH_Bt_SendAcl(XUH_Bt *bt, const uint8_t *packet, unsigned length);
 /* Receive one HCI ACL data packet, as XUH_Bt_ReadEvent() receives an event. */
 XUH_Status XUH_Bt_ReadAcl(XUH_Bt *bt, uint8_t *packet, unsigned size, unsigned *length,
                           unsigned timeoutTicks);
+
+/* Receive whichever HCI packet arrives first, an event or ACL data, into
+ * `packet`, which holds `size` bytes, and store its type
+ * (XUH_BT_PACKET_EVENT or XUH_BT_PACKET_ACL) in `*type` and its length in
+ * `*length`. A longer packet is truncated. Both IN endpoints are kept armed,
+ * so one direction never waits on the other. Waits up to `timeoutTicks`
+ * reference clock ticks, or forever for XUH_BT_WAIT_FOREVER; parts of
+ * packets already received are kept across a timeout. This is the receive
+ * side of a transport for a Bluetooth host stack. */
+XUH_Status XUH_Bt_Receive(XUH_Bt *bt, uint8_t *type, uint8_t *packet, unsigned size,
+                          unsigned *length, unsigned timeoutTicks);
 
 #endif /* __XC__ */
 #endif
