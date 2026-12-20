@@ -3,7 +3,8 @@ lib_xuh simulator tests
 
 The simulator tests run the real XUH manager and transfer code against small
 Python device peers at the digital UTMI boundary. They do not model a physical
-cable, enumerate a complete device, or require attached hardware.
+cable, enumerate a complete device, or require attached hardware. A hardware
+test, skipped by default, is described below.
 
 Activate XTC Tools 15.3.1 and a Python virtual environment, then run from the
 repository root::
@@ -67,3 +68,17 @@ start-of-frame packets do not drift, and the high-speed one
 
 ``pytest.ini`` selects this library suite by default. The player's native and
 pipeline fixtures live in the separate ``sw_usb_media_player`` repository.
+
+Hardware test
+-------------
+
+``test_bt_hardware`` runs ``examples/app_xuh_bt`` on an XK-EVK-XU316 with a
+Realtek RTL8761BU USB Bluetooth adapter (an ASUS USB-BT500) in its USB host
+port. It is skipped unless ``--adapter-id`` names the board's XTAG. Configure
+the example first, with the firmware files if they are to be loaded; the
+default build directory is ``build-bt``::
+
+    cmake -G "Unix Makefiles" -S examples/app_xuh_bt -B build-bt \
+          -DXUH_BT_FIRMWARE=/path/to/rtl8761bu_fw.bin \
+          -DXUH_BT_CONFIG=/path/to/rtl8761bu_config.bin
+    python -m pytest tests/test_bt_hardware.py --adapter-id <XTAG ID> --bt-build-dir build-bt -v

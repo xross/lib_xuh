@@ -14,8 +14,9 @@ layers:
   (``xuh.h``);
 * the host core, which waits for a device, enumerates it and describes its
   interfaces and endpoints to the application (``xuh_host.h``);
-* a read-only mass storage class driver (``xuh_msc.h``), with optional FatFs
-  disk functions.
+* class drivers: read-only mass storage (``xuh_msc.h``), with optional FatFs
+  disk functions, and Bluetooth HCI (``xuh_bt.h``), with firmware loading for
+  Realtek RTL8761B controllers (``xuh_bt_rtl.h``).
 
 The library is experimental. Its limits are listed in the "Known issues" section
 of ``README.rst``.
@@ -140,6 +141,16 @@ A receive buffer must hold the endpoint's maximum packet size plus 4 bytes. The
 transport stores whole received words, including the CRC, and a packet that is
 dropped is received into the same buffer.
 
+Waiting with a timeout
+======================
+
+``XUH_InTransfer()`` waits until the device sends a packet, which for an
+interrupt endpoint may be never. ``XUH_InTransfer_Start()`` starts the same
+transfer without waiting; ``XUH_InTransfer_Complete()`` then waits for it, or
+``XUH_InTransfer_WaitFor()`` waits for a given number of reference clock
+ticks and reports whether it completed. A transfer that has not completed
+stays armed: complete it before starting another on the same slot.
+
 Mass storage
 ============
 
@@ -174,6 +185,63 @@ uses the volume.
         /* f_open(), f_read() ... */
     }
 
+Bluetooth
+=========
+
+``XUH_Bt_Open()`` opens the HCI interface of a USB Bluetooth controller
+(interface class ``0xe0``, subclass ``0x01``, protocol ``0x01``) and binds its
+interrupt IN endpoint, for events, and its bulk endpoints, for ACL data. It
+needs two IN channel slots and one OUT besides the control endpoint, so the
+application connects at least three channels in each direction to
+``XUH_Manager()``. Like ``XUH_Msc_Open()``, it returns ``XUH_ERR_UNSUPPORTED``
+for any other device.
+
+The driver moves whole HCI packets:
+
+* ``XUH_Bt_Command()`` sends a command and waits, for up to
+  ``XUH_BT_COMMAND_TIMEOUT_TICKS``, for its Command Complete or Command
+  Status event, returning its return parameters. Other events that arrive
+  meanwhile are counted in ``eventsDropped`` and discarded.
+* ``XUH_Bt_SendCommand()`` sends a command without waiting.
+* ``XUH_Bt_ReadEvent()`` and ``XUH_Bt_ReadAcl()`` receive an event or an ACL
+  packet, reassembled from USB packets, waiting for a given number of
+  reference clock ticks or, with ``XUH_BT_WAIT_FOREVER``, without limit. A
+  wait that times out keeps any part of a packet already received.
+* ``XUH_Bt_SendAcl()`` sends an ACL packet.
+
+.. code-block:: c
+
+    XUH_Bt bt;
+    uint8_t ret[16];
+    unsigned retLength;
+
+    if (XUH_Bt_Open(&bt, &host, &device) == XUH_OK) {
+        XUH_Bt_Command(&bt, XUH_BT_OP_RESET, NULL, 0, ret, sizeof(ret), &retLength);
+        /* ret[0] is the HCI status */
+    }
+
+The driver does not support SCO (isochronous) audio, and its packet buffers
+limit it to full-speed controllers. Its diagnostics use ``lib_logging`` debug
+unit ``XUH_BT``: build with ``DEBUG_PRINT_ENABLE_XUH_BT=1`` to see them.
+
+Realtek firmware
+================
+
+Realtek RTL8761B controllers, such as the RTL8761BU in the ASUS USB-BT500,
+start from ROM firmware and are given a firmware patch over HCI after every
+power-up. ``XUH_BtRtl_Setup()`` identifies the controller, reads its ROM
+version, selects the matching patch from a Realtek version 1 ("Realtech")
+firmware file, appends the configuration file and uploads them, then
+describes what it did in an ``XUH_BtRtl_Info``. Reset the controller (HCI
+Reset) afterwards. If the controller is still running a patch, it is told to
+drop the patch first.
+
+The firmware files are not part of ``lib_xuh``. The application supplies
+them, for example ``rtl_bt/rtl8761bu_fw.bin`` and
+``rtl_bt/rtl8761bu_config.bin`` from the `linux-firmware
+<https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git>`_
+repository, usually embedded in its executable as ``app_xuh_bt`` does.
+
 Activity callback
 =================
 
@@ -193,7 +261,8 @@ activity (``XUH_ACTIVITY_ENUMERATE``, ``XUH_ACTIVITY_MSC_OPEN``,
     XUH_Host_SetActivityCallback(&host, usb_activity);
 
 The callback runs in the host task and must not call back into the library.
-``XUH_ACTIVITY_CALLBACK`` lets the tools account for its stack.
+``XUH_ACTIVITY_CALLBACK`` lets the tools account for its stack. The Bluetooth
+driver does not report activities.
 
 Configuration
 =============
@@ -229,14 +298,18 @@ application ``xuh_conf.h``.
    * - ``XUH_MSC_TRACE``
      - 0
      - Print each mass storage command
+   * - ``XUH_BT_COMMAND_TIMEOUT_TICKS``
+     - 100000000
+     - Reference clock ticks ``XUH_Bt_Command()`` waits for a completion (1 s)
 
 ********
 Examples
 ********
 
-The examples are for XK-EVK-XU316 with VBUS hardwired, and expect a high-speed
-USB mass storage device with a FAT volume. They use the XU316-only transport;
-the library's XS2 transport support is separate.
+The examples are for XK-EVK-XU316 with VBUS hardwired. The mass storage
+examples expect a high-speed USB mass storage device with a FAT volume, and
+``app_xuh_bt`` a USB Bluetooth adapter. They use the XU316-only transport; the
+library's XS2 transport support is separate.
 
 app_xuh_msc
 ===========
@@ -279,6 +352,43 @@ the paths.
 
 The rates are those of one device on this transport, which performs at most one
 transaction per microframe; they are not a property of the device alone.
+
+app_xuh_bt
+==========
+
+``examples/app_xuh_bt`` brings up a USB Bluetooth adapter. It loads the
+Realtek firmware patch if the firmware files were given when the build was
+configured, resets the controller, prints its version and address, then scans
+for Bluetooth LE devices for 10 s and lists each one once, with its name if it
+advertises one. Without the firmware files it uses the controller's ROM
+firmware, which for an RTL8761BU is enough for this example.
+
+The firmware files are not in this repository. Give their paths when
+configuring; they are embedded in the executable::
+
+    cmake -G "Unix Makefiles" -S examples/app_xuh_bt -B build-bt \
+          -DXUH_BT_FIRMWARE=/path/to/rtl8761bu_fw.bin \
+          -DXUH_BT_CONFIG=/path/to/rtl8761bu_config.bin
+    xmake -C build-bt
+    xrun --xscope examples/app_xuh_bt/bin/app_xuh_bt.xe
+
+With an ASUS USB-BT500 the output has this form (addresses shortened)::
+
+    Waiting for a USB device
+    USB device 0b05:190e, full speed, 4 interface(s)
+    Realtek RTL8761B: ROM version 1, 30210 bytes of firmware 0xdfc6d922 loaded in 120 commands
+    HCI version 0x0a revision 0xdfc6, LMP version 0x0a subversion 0xd922, manufacturer 0x005d
+    BD_ADDR b0:82:...
+    LE scan for 10 s:
+      LE 4d:ab:... (random) RSSI -48 dBm
+      LE 28:6b:... (public) RSSI -92 dBm "Fridge"
+      ...
+    LE scan: 18 device(s), 29 report(s)
+    Done
+
+The host also prints its own attach messages and, from the driver's
+``XUH_BT`` debug unit, which the example enables, the endpoints it binds and
+the size of the upload.
 
 USB media player
 ================

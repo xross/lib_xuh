@@ -24,7 +24,10 @@ documentation where appropriate; do not duplicate shared xskills instructions.
 - `XUH_Manager.xc`, `XUH_EpFunc.S`, `XUH_EpFun.c` and the I/O loop share a
   nine-word endpoint structure (documented in `XUH_Manager_IoLoop.S`).
   Append fields; never insert or reorder them.
-- Tests: see `tests/README.rst`.
+- Tests: see `tests/README.rst`. The hardware test is skipped without
+  `--adapter-id`.
+- The Realtek firmware files used by `app_xuh_bt` are not part of this
+  repository. Do not commit them.
 - The XS3 `crc32`/`crc8` instructions shift data in behind the CRC. USB CRC16
   starts from `0xf335` and ends with 32 zero bits; a good received packet then
   leaves `0xb001` (see `XUH_Manager_IoLoop.S`).
