@@ -86,3 +86,33 @@ int XUH_InTransfer_WaitFor(XUH_Ep ep, unsigned ticks, int *result)
     hwtimer_free(timer);
     return completed;
 }
+
+int XUH_InTransfer_WaitForEither(XUH_Ep a, XUH_Ep b, unsigned ticks, unsigned *which,
+                                 int *result)
+{
+    chanend_t ca = (chanend_t)((unsigned *)a)[EP_CLIENT_CHANEND];
+    chanend_t cb = (chanend_t)((unsigned *)b)[EP_CLIENT_CHANEND];
+    hwtimer_t timer = hwtimer_alloc();
+    int completed = 0;
+
+    hwtimer_set_trigger_time(timer, hwtimer_get_time(timer) + ticks);
+    SELECT_RES(CASE_THEN(ca, a_completed), CASE_THEN(cb, b_completed),
+               CASE_THEN(timer, timed_out))
+    {
+    a_completed:
+        *which = 0;
+        *result = XUH_InTransfer_Complete(a);
+        completed = 1;
+        break;
+    b_completed:
+        *which = 1;
+        *result = XUH_InTransfer_Complete(b);
+        completed = 1;
+        break;
+    timed_out:
+        break;
+    }
+    hwtimer_clear_trigger_time(timer);
+    hwtimer_free(timer);
+    return completed;
+}

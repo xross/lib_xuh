@@ -19,6 +19,8 @@ UNRELEASED
   * ADDED:     XUH_InTransfer_Start(), XUH_InTransfer_Complete() and
     XUH_InTransfer_WaitFor(): an IN transfer that can be waited for with a
     timeout
+  * ADDED:     XUH_InTransfer_WaitForEither(): wait for whichever of two IN
+    transfers completes first
   * CHANGED:   Channel slots are served round robin, and OUT slot 3 is served
   * CHANGED:   Only start-of-frame packets are sent for 20 ms after the reset
   * CHANGED:   XUH_Manager() uses fast mode during each transaction
