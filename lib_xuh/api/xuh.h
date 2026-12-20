@@ -48,6 +48,21 @@ int XUH_SetEndpointAddress(XUH_Ep ep, unsigned address);
  * including the CRC, are stored. */
 int XUH_InTransfer(XUH_Ep ep, unsigned char buffer[]);
 
+/* XUH_InTransfer() in two halves, so that a task can do other work, or give
+ * up waiting, while the device NAKs. Start one transfer on a slot, then
+ * complete it exactly once, with XUH_InTransfer_Complete() or with a
+ * successful XUH_InTransfer_WaitFor(), before starting another on that slot.
+ * An unfinished transfer stays armed: there is no cancel. */
+void XUH_InTransfer_Start(XUH_Ep ep, unsigned char buffer[]);
+
+/* Wait for the transfer started on `ep`: the result of XUH_InTransfer(). */
+int XUH_InTransfer_Complete(XUH_Ep ep);
+
+/* Wait up to `ticks` reference clock ticks for the transfer started on `ep`.
+ * Returns 1, with the result of XUH_InTransfer() in `*result`, if it
+ * completed, or 0 if it is still pending. */
+int XUH_InTransfer_WaitFor(XUH_Ep ep, unsigned ticks, REFERENCE_PARAM(int, result));
+
 /* Send one packet. `buffer` must be word aligned. Return 0, or a negative
  * XUH_XFER_ERR_ code. */
 int XUH_OutTransfer(XUH_Ep ep, unsigned char buffer[], unsigned length);
