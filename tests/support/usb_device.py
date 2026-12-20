@@ -99,4 +99,9 @@ class BulkInDevice(SimThread):
         assert packet == expected, f"IN token mismatch: {packet.hex()} != {expected.hex()}"
         self.send(data_packet(DATA0, self.payload))
         assert self.receive(timeout_us=10) == bytes((ACK,)), "Host did not ACK DATA0"
+        # The transfer is complete: the host must not poll the endpoint again
+        # until the application starts another transfer.
+        for _ in range(3):
+            packet = self.receive()
+            assert packet[0] == SOF, f"Host sent {packet.hex()} after the transfer completed"
         print("PASS: USB device checked IN token, DATA0 response and host ACK")

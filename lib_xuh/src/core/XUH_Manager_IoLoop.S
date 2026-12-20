@@ -539,8 +539,8 @@ OutTailDone:
     outpw   res[r1], r11, 8          // Output ACK:
 
     ldc     r10, 0                  // TODO in from RXA to get this 0?
-    ldc     r11, 16                 // TODO, hardcoded ep0
-    stw     r10, r5[r11]            // Clear ready   res[r11]
+    ldw     r11, r4[0]              // Clear the ready flag of the slot served
+    stw     r10, r11[0]
 
     ldw     r11, r4[1]              // Load EP chanend
     out     res[r11], r9            // Output length (words)
