@@ -20,6 +20,8 @@ UNRELEASED
     XUH_InTransfer_WaitFor(): an IN transfer that can be waited for with a
     timeout
   * ADDED:     USB Bluetooth HCI class driver (xuh_bt.h)
+  * ADDED:     Firmware patch loading for Realtek RTL8761B USB Bluetooth
+    controllers (xuh_bt_rtl.h)
   * CHANGED:   Channel slots are served round robin, and OUT slot 3 is served
   * CHANGED:   Only start-of-frame packets are sent for 20 ms after the reset
   * CHANGED:   XUH_Manager() uses fast mode during each transaction
