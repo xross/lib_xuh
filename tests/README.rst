@@ -65,5 +65,11 @@ start-of-frame packets do not drift, and the high-speed one
 (``support/usb_hs_device.py``) that the host's ACK and data packets come within
 400 ns.
 
+``test_in_transfer_wait`` checks IN transfers that are started and waited for
+separately, against a full-speed peer with two endpoints that NAKs until it is
+due to answer: a wait that times out and leaves the transfer armed, a wait on
+two transfers that neither, then each, completes, and a STALL returned to
+``XUH_InTransfer_Complete()``.
+
 ``pytest.ini`` selects this library suite by default. The player's native and
 pipeline fixtures live in the separate ``sw_usb_media_player`` repository.
