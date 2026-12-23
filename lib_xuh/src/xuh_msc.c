@@ -87,7 +87,7 @@ static int transport(XUH_Msc *msc, unsigned length, const uint8_t command[],
     memcpy(cbw + 15, command, commandLength);
 
     TRACE("MSC tag=%u cmd=0x%02x: sending CBW\n", (unsigned)tag, command[0]);
-    XUH_OutTransfer(msc->bulkOut, cbw, CBW_BYTES);
+    if (XUH_OutTransfer(msc->bulkOut, cbw, CBW_BYTES) < 0) return -1;
 
     if (length) {
         /* The data stage is one packet per IN transfer. A short packet, or
