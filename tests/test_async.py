@@ -1,0 +1,71 @@
+import Pyxsim
+import pytest
+from Pyxsim.testers import ComparisonTester
+
+from support.usb_clock import UsbClock
+from support.usb_fs_device import DATA1, NAK, OUT, SETUP
+from support.usb_hs_device import HighSpeedDevice
+from support.usb_packets import ACK, DATA0, IN, data_packet, token
+
+
+class AsyncDevice(HighSpeedDevice):
+    def run(self):
+        self.attach()
+        assert self.next_token() == token(SETUP, self.address, 0)
+        assert self.receive(10) == data_packet(DATA0, bytes([1, 11, 1, 0, 1, 0, 0, 0]))
+        self.send(bytes([ACK]))
+        assert self.next_token() == token(IN, self.address, 0)
+        self.send(data_packet(DATA1, b""))
+        assert self.receive(10) == bytes([ACK])
+
+        playback = token(OUT, self.address, 2)
+        capture = token(IN, self.address, 4)
+        feedback = token(IN, self.address, 5)
+        bulk = token(OUT, self.address, 3)
+        for tick in range(10):
+            # Check the service interval without assuming which slot wins the scan.
+            due = {playback, capture}
+            if tick < 2:
+                due.add(bulk)
+            if tick == 8:
+                due.add(feedback)
+            while due:
+                packet = self.next_token()
+                assert len(self.sof_starts) == tick + 1, f"Missing transaction in tick {tick}"
+                assert packet in due, f"Unexpected packet in tick {tick}: {packet.hex()}"
+                due.remove(packet)
+                if packet == playback:
+                    assert self.receive(10) == data_packet(DATA0, bytes([tick]) + bytes(47))
+                elif packet == capture:
+                    reply = data_packet(DATA0, bytes(range(tick, tick + 48)))
+                    if tick == 4:
+                        reply = reply[:-1] + bytes([reply[-1] ^ 1])
+                    self.send(reply)
+                elif packet == feedback:
+                    self.send(data_packet(DATA0, bytes([0, 0, 6, 0])))
+                else:
+                    assert self.receive(10) == data_packet(DATA0, bytes([1, 2, 3, 4]))
+                    self.send(bytes([NAK if tick == 0 else ACK]))
+
+        assert self.next_token() == bulk
+        assert self.receive(10) == data_packet(DATA1, bytes([1, 2, 3, 4]))
+        self.send(bytes([ACK]))
+        self.check_timing()
+        print("PASS: ten duplex microframes with feedback and bulk retry")
+
+
+@pytest.mark.parametrize("offset_ns", [0, 5.6, 11.1], ids=lambda offset_ns: f"clock+{offset_ns}ns")
+def test_async(build_dir, capfd, offset_ns):
+    xe = build_dir / "bin/test_async.xe"
+    Pyxsim.build(xe, build_dir=build_dir)
+    clock = UsbClock(offset_ns)
+    device = AsyncDevice(clock, address=5, script=[])
+    tester = ComparisonTester([
+        "XUH waiting for device...",
+        "FULL speed dev detected!",
+        "USB device: attach and host chirp complete",
+        "PASS: ten duplex microframes with feedback and bulk retry",
+        "PASS: asynchronous transfers and service ticks",
+    ], ordered=False)
+    assert Pyxsim.run(xe, tester, [clock, device], capfd=capfd, verbosity=2,
+                      simargs=["--max-cycles", "20000000"], timeout=900)

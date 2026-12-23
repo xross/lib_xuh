@@ -26,13 +26,15 @@ void XUH_Manager(chanend epChans_out[], unsigned epChanCount_out,
 /* Speed of the attached device. Valid once a transfer to it has completed. */
 unsigned XUH_GetDeviceSpeed(void);
 
-/* Negative results of XUH_InTransfer(), XUH_OutTransfer() and
- * XUH_SetupTransfer() */
+/* Transfer errors and the non-blocking poll status. */
 #define XUH_XFER_ERR_TIMEOUT  (-2) /* No response from the device */
 #define XUH_XFER_ERR_STALL    (-3) /* The device answered STALL */
 #define XUH_XFER_ERR_PROTOCOL (-4) /* An unexpected packet */
 #define XUH_XFER_ERR_CRC      (-5) /* Corrupt isochronous IN packet */
 #define XUH_XFER_ERR_SIZE     (-6) /* Isochronous payload exceeds wMaxPacketSize */
+#define XUH_XFER_ERR_BUSY     (-7) /* Slot has a transfer or an unread result */
+#define XUH_XFER_ERR_INVALID  (-8) /* Invalid slot, buffer or operation */
+#define XUH_XFER_PENDING      (-9) /* Poll again; the transfer is still active */
 
 XUH_Ep XUH_InitEp(chanend c);
 
@@ -41,7 +43,8 @@ XUH_Ep XUH_InitEp(chanend c);
  * an IN slot for an IN address and an OUT slot for an OUT address. Resets the
  * data toggle to DATA0 and disables ISO; call after SET_CONFIGURATION, before
  * the first transfer.
- * Returns 0, or -1 for a null handle/reserved or control endpoint address. */
+ * Returns 0, or -1 for a null or busy slot, direction mismatch, reserved
+ * address or control endpoint address. */
 int XUH_SetEndpointAddress(XUH_Ep ep, unsigned address);
 
 /* Configure an idle, bound high-speed ISO slot after enumeration. Pass the
@@ -53,6 +56,24 @@ int XUH_ConfigureIsoEndpoint(XUH_Ep ep, unsigned maxPacketSize, unsigned interva
 /* The receiver copies a packet before it can check its length. Provide room
  * for a full high-speed packet and the CRC even for a small feedback endpoint. */
 #define XUH_ISO_IN_BUFFER_BYTES (1024 + 4)
+
+/* Submit one packet without waiting. Return 0 if accepted, otherwise a
+ * negative XUH_XFER_ERR_ code. Use one client per slot. The buffer rules
+ * below apply. Keep the buffer valid and untouched until completion.
+ * An outstanding transfer, including an unread result, owns its slot. */
+int XUH_SubmitIn(XUH_Ep ep, unsigned char buffer[]);
+int XUH_SubmitOut(XUH_Ep ep, unsigned char buffer[], unsigned length);
+int XUH_SubmitSetup(XUH_Ep ep, unsigned char buffer[8]);
+
+/* Return XUH_XFER_PENDING without waiting, or collect the same result as
+ * the blocking call and release the slot. An idle slot returns
+ * XUH_XFER_ERR_INVALID. A zero-length IN packet is a completed transfer. */
+int XUH_PollTransfer(XUH_Ep ep);
+
+/* Tick of the final transaction, including a failed one. Read after
+ * collecting the result and before resubmission. One tick is 125 us at
+ * either speed. Use unsigned subtraction across the 32-bit wrap. */
+unsigned XUH_GetTransferTick(XUH_Ep ep);
 
 /* Receive one packet into `buffer` and return its length in bytes, or a
  * negative XUH_XFER_ERR_ code. `buffer` must be word aligned and hold

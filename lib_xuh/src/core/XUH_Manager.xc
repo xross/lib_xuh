@@ -19,24 +19,10 @@
 #endif
 
 #include "xuh_support.h"
+#include "xuh_ep_info.h"
 
 XUX_chan xuh_epChans[XUH_MAX_EPS * 2];
 XUX_chan xuh_epChans0[XUH_MAX_EPS* 2];
-
-typedef struct XUH_ep_info
-{
-    unsigned int chan_array_ptr;        // 0 Pointer into xuh_epChans (could be 0)
-    unsigned int ep_xud_chanend;        // 1 Chanend ID
-    unsigned int ep_client_chanend;     // 2 Destination of chanend (client uses this)
-    unsigned int token;                 // 3 Token to tx i.e. SETUP, OUT, IN
-    unsigned int data_pid;              // 4 Data packet.data_pid
-    unsigned int buffer_addr;           // 5
-    unsigned int word_length;           // 6
-    unsigned int tail_length_bytes;     // 7
-    unsigned int ep_addr;               // 8
-    unsigned int iso_period;            // 9 Microframes per service interval, 0 for non-ISO
-    unsigned int iso_max_bytes;         // 10 ISO payload limit
-} XUH_ep_info;
 
 XUH_ep_info xuh_ep_info[XUH_MAX_EPS * 2];
 
@@ -270,6 +256,7 @@ void XUH_Manager(chanend c_ep_out[], unsigned epChanCount_out,
         xuh_ep_info[i+XUH_MAX_EPS].data_pid = USB_PIDn_DATA0;
 
         xuh_ep_info[i+XUH_MAX_EPS].ep_addr = i;
+        xuh_ep_info[i+XUH_MAX_EPS].is_in = 1;
 
         /* Load memmory address */
         asm("ldaw %0, %1[%2]":"=r"(x):"r"(xuh_ep_info),"r"((i+XUH_MAX_EPS)*sizeof(XUH_ep_info)/sizeof(unsigned)));
