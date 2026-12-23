@@ -9,8 +9,7 @@
  * XUH_HostScheduler.inc owns slot selection, retries and client notification.
  * The packet paths return after the handshake, timeout or ISO data packet.
  *
- * Endpoint structure (words), shared with XUH_Manager.xc, XUH_EpFunc.S and
- * XUH_EpFun.c:
+ * Endpoint structure (words), shared with the client in xuh_ep_info.h:
  *   0 address of this slot's ready flag in the channel array
  *   1 manager channel end
  *   2 client channel end
@@ -22,6 +21,10 @@
  *   8 endpoint number
  *   9 ISO service period in microframes (0 for other transfers)
  *  10 ISO maximum payload in bytes
+ *  11 client state (idle, asynchronous or blocking)
+ *  12 transfer result
+ *  13 service tick
+ *  14 IN slot flag
  *
  * At high speed a byte takes 16.7 ns, so the paths from the device's PID to its
  * first word, round the word loops and from the end of a data packet to the ACK
@@ -29,6 +32,7 @@
  * threads busy. */
 
 #include <xs1.h>
+#include "xuh_ep_info.h"
 
 #define USB_PIDn_SOF                    0xa5
 #define USB_PIDn_ACK                    0xd2
@@ -670,28 +674,28 @@ XUH_InCrc1:
 XUH_InGood:                             // r9: words, r11: bits after them
     ldw         r10, r4[9]
     bt          r10, XUH_IsoInGood
-    ldw         r10, r4[4]              // Expected PID
-    eq          r10, r10, r7
-    bf          r10, XUH_InOtherPid
-XUH_InAccept:
+    ldw         r6, r4[4]               // Expected PID
+    xor         r10, r6, r7
+    bt          r10, XUH_InOtherPid
     ldc         r10, USB_PIDn_ACK
     outpw       res[r1], r10, 8
+XUH_InAdvance:
     ldc         r10, DATA_PID_TOGGLE
     xor         r10, r7, r10
     stw         r10, r4[4]
     bu          XUH_InComplete
 
 XUH_InOtherPid:                         // Not the expected PID: is it the other one?
-    ldw         r10, r4[4]
     ldc         r3, DATA_PID_TOGGLE
-    xor         r10, r10, r3
-    eq          r10, r10, r7
+    eq          r10, r10, r3            // DATA0 and DATA1 differ only by 0x88
     bf          r10, XUH_InProtocol
-    ldw         r10, r4[8]
-    bf          r10, XUH_InAccept       // Control endpoint: no toggle check
-    ldc         r10, USB_PIDn_ACK       // Repeated: acknowledged and dropped
+    // Both control data and repeated bulk data need the same prompt ACK.
+    // Decide whether to keep the packet after launching the handshake.
+    ldc         r10, USB_PIDn_ACK
     outpw       res[r1], r10, 8
-    bu          XUH_Pending
+    ldw         r10, r4[8]
+    bf          r10, XUH_InAdvance      // Control endpoint: no toggle check
+    bu          XUH_Pending             // Repeated bulk packet: drop and retry
 
 /* The packet ended on a word boundary. r10 is its last word, if the RxActive
  * event was taken before that word's event, or else a copy of the last word
@@ -734,24 +738,30 @@ XUH_InNoWords:                          // A handshake, unless its one word is u
     sub         r9, r9, -XFER_STALL
     bu          XUH_InComplete
 
-/* ISO has no ACK, toggle or retry. Keep r9 and r11 in the normal completion
- * format, including CRC bytes, until the client converts them to a length. */
+/* ISO has no ACK, toggle or retry. */
 XUH_IsoInGood:
     ldc         r10, USB_PIDn_DATA0
     eq          r10, r10, r7
     bf          r10, XUH_InProtocol
-    shl         r6, r9, 2
-    shr         r10, r11, 3
-    add         r6, r6, r10
-    sub         r6, r6, 2
-    ldw         r10, r4[10]
-    lsu         r10, r10, r6
-    bf          r10, XUH_InComplete
+
+/* r9 whole words and r11 trailing bits (including CRC16), or error and 0.
+ * Give the scheduler a single result for either transfer direction. */
+XUH_InComplete:
+    ashr        r3, r9, 32
+    bt          r3, XUH_Complete
+    shl         r9, r9, 2
+    shr         r11, r11, 3
+    add         r9, r9, r11
+    sub         r9, r9, 2               // Exclude CRC16
+    ldw         r3, r4[9]
+    bf          r3, XUH_Complete
+    ldw         r3, r4[10]
+    lsu         r3, r3, r9
+    bf          r3, XUH_Complete
 XUH_IsoTooLarge:
     ldc         r9, 0
     sub         r9, r9, -XFER_SIZE
-    ldc         r11, 0
-    bu          XUH_InComplete
+    bu          XUH_Complete
 
 XUH_InBadCrc:
     ldw         r6, r4[9]

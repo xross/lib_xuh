@@ -4,6 +4,13 @@ lib_xuh change log
 UNRELEASED
 ----------
 
+  * ADDED:     XUH_SubmitIn(), XUH_SubmitOut(), XUH_SubmitSetup() and
+    XUH_PollTransfer() for one outstanding packet per slot. XUH_GetTransferTick()
+    reports the tick of the final transaction
+  * CHANGED:   Blocking and non-blocking calls share the same packet submission
+    and result handling. Blocking calls still suspend the client core
+  * FIXED:     The ACK for a control IN packet with the other data PID could
+    exceed 400 ns at 85.7 MIPS
   * ADDED:     XUH_ConfigureIsoEndpoint() for single-transaction high-speed
     isochronous IN and OUT, with descriptor-based service intervals
   * FIXED:     A three-byte high-speed OUT packet could end before its CRC
