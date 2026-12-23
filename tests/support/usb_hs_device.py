@@ -9,8 +9,8 @@ The peer also times the host: see check_timing().
 import sys
 
 from .usb_device import BulkInDevice
-from .usb_fs_device import FS_PER_NS, FullSpeedDevice
-from .usb_packets import ACK, SOF
+from .usb_fs_device import FS_PER_NS, OUT, FullSpeedDevice
+from .usb_packets import ACK, IN, SOF
 
 
 class HighSpeedDevice(FullSpeedDevice):
@@ -23,6 +23,7 @@ class HighSpeedDevice(FullSpeedDevice):
         super().__init__(clock, address, script)
         self.ack_delays = []    # RxActive low to the host's ACK
         self.data_gaps = []     # End of a token to the host's data packet
+        self.tokens = []        # (microframe index, offset from SOF in ns)
         self.packet_end = 0     # Of the last packet in either direction
 
     def receive(self, timeout_us=250, max_bytes=1024):
@@ -31,6 +32,8 @@ class HighSpeedDevice(FullSpeedDevice):
         packet = BulkInDevice.receive(self, timeout_us, max_bytes)
         if packet[0] == SOF:
             self.sof_starts.append(start)
+        elif packet[0] in (IN, OUT):
+            self.tokens.append((len(self.sof_starts) - 1, (start - self.sof_starts[-1]) / FS_PER_NS))
         elif packet[0] == ACK:
             self.ack_delays.append(start - self.packet_end)
         elif packet[0] & 3 == 3:

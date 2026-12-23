@@ -4,6 +4,10 @@ lib_xuh change log
 UNRELEASED
 ----------
 
+  * ADDED:     Multiple transactions per high-speed microframe. A slot that
+    needs a retry waits until the next microframe without blocking other slots
+  * CHANGED:   Separated round-robin host scheduling and client notification
+    from USB packet handling in the common I/O loop
   * ADDED:     Full-speed devices on XCORE.AI: a device that does not answer
     the reset with a high-speed chirp is run at full speed
   * ADDED:     XUH_GetDeviceSpeed(), and the speed in XUH_Device

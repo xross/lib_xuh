@@ -9,6 +9,7 @@ from support.usb_packets import ACK, DATA0, IN, data_packet, token
 
 REFUSED = 1             # The endpoint that answers every OUT with NAK
 RECOVERY_NS = 1_000_000  # XUH_RESET_RECOVERY_TICKS in test_slots/CMakeLists.txt
+TICK_NS = 125_000
 MAX_REFUSALS = 3        # Between two other transactions
 
 # The other transactions, in the order check.c makes them
@@ -23,30 +24,56 @@ def refusing(device_type):
         def run_script(self):
             refused = token(OUT, self.address, REFUSED)
             refusals = total = 0
-            recovery = None
+            previous_tick = -1
+            refused_ticks = set()
+            served_ticks = set()
+            retry_tick = None
             for step, (kind, endpoint, (pid, payload)) in enumerate(self.script):
+                expected = token(IN if kind == "in" else OUT, self.address, endpoint)
                 while True:
                     packet = self.next_token()
-                    if recovery is None:
-                        recovery = (self.xsi.get_time() - self.sof_starts[0]) / FS_PER_NS
-                        assert recovery >= RECOVERY_NS, f"First transaction {recovery:.0f} ns after a SOF"
+                    # Include retries. Measure at the end of the token, before the data stage.
+                    elapsed_ns = (self.xsi.get_time() - self.sof_starts[0]) // FS_PER_NS
+                    assert elapsed_ns >= RECOVERY_NS, f"Transaction during recovery at {elapsed_ns} ns"
+                    tick = elapsed_ns // TICK_NS
+                    if self.speed == "full-speed":
+                        assert tick > previous_tick, f"Two transactions in tick {tick}"
+                        assert tick % 8 != 7, f"Transaction in the full-speed guard tick {tick}"
+                    previous_tick = tick
                     if packet != refused:
+                        assert packet == expected, f"Step {step}: token {packet.hex()} != {expected.hex()}"
+                        # Defer two slots at once. The last OUT slot must retry the
+                        # same packet next microframe, then make progress alongside
+                        # the slot that never succeeds.
+                        if self.speed == "high-speed" and step == 0:
+                            if retry_tick is None:
+                                assert self.receive(timeout_us=10) == data_packet(pid, payload)
+                                self.send(bytes((NAK,)))
+                                retry_tick = tick
+                                continue
+                            assert tick == retry_tick + 1, f"OUT retry in tick {tick} after {retry_tick}"
+                        served_ticks.add(tick)
                         break
+                    assert tick not in refused_ticks, f"Repeated NAK in tick {tick}"
+                    refused_ticks.add(tick)
                     self.receive(timeout_us=10)
                     self.send(bytes((NAK,)))
                     refusals += 1
                     total += 1
                     assert refusals <= MAX_REFUSALS, f"Step {step}: only the refused slot is served"
                 refusals = 0
-                expected = token(IN if kind == "in" else OUT, self.address, endpoint)
-                assert packet == expected, f"Step {step}: token {packet.hex()} != {expected.hex()}"
                 if kind == "in":
                     self.send(data_packet(pid, payload))
                     assert self.receive(timeout_us=10) == bytes((ACK,)), f"Step {step}: no ACK"
                 else:
                     assert self.receive(timeout_us=10) == data_packet(pid, payload), f"Step {step}: data"
                     self.send(bytes((ACK,)))
-            assert total >= len(self.script) // 2, f"The refused slot was served only {total} times"
+            if self.speed == "high-speed":
+                assert len(refused_ticks) >= 2, "The refused slot did not get another turn"
+                assert refused_ticks & served_ticks, "No progress in a microframe with a NAK"
+                assert len(served_ticks) < len(self.script), "Only one success per microframe"
+            else:
+                assert total >= len(self.script) // 2, f"The refused slot was served only {total} times"
     return RefusingDevice
 
 

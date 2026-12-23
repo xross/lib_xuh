@@ -1,0 +1,124 @@
+/* Round-robin host scheduler, included in XUH_IoLoop.
+ *
+ * At high speed, keep serving ready slots while another transaction fits.
+ * At full speed, serve at most one slot per eligible tick. Completion releases
+ * the slot before notifying the client, so it can submit another packet.
+ *
+ * r0, r1 and r2 remain the RXD port, TXD port and timer throughout.
+ * r4 identifies the selected endpoint until the transaction ends.
+ */
+
+/* The slots do not specify a maximum IN length. Allow for a 1024-byte
+ * payload with worst-case bit stuffing (20 us), the response timeout and
+ * 7 us for the slot scan, packet overhead, handshake and return to the tick
+ * timer. Times are in 100 MHz reference ticks. */
+#define HS_RESERVE_TICKS    (2000 + XUH_HS_RESPONSE_TIMEOUT_TICKS + 700)
+#define HS_RESCAN_TICKS     400         /* Sleep 4 us when no slot is ready */
+
+/* A NAK, bad CRC or repeated packet leaves the slot ready. Skip just this
+ * slot for the rest of the tick. SP_SCAN already points to its successor. */
+XUH_Pending:
+    ldw         r6, sp[SP_SCAN]
+    sub         r6, r6, 1
+    zext        r6, 3
+    ldc         r7, 1
+    shl         r7, r7, r6
+    ldw         r3, sp[SP_DEFERRED]
+    or          r3, r3, r7
+    stw         r3, sp[SP_DEFERRED]
+    bu          XUH_EndTurn
+
+/* IN: r9 whole words and r11 trailing bits (including CRC16), or error and 0. */
+XUH_InComplete:
+    ldw         r3, r4[0]
+    ldc         r10, 0
+    stw         r10, r3[0]              // Clear ready
+    ldw         r3, r4[1]
+    out         res[r3], r9
+    out         res[r3], r11
+    bu          XUH_EndTurn
+
+/* OUT or SETUP: r9 is 0 or a negative transfer error. */
+XUH_OutComplete:
+    ldw         r11, r4[0]
+    ldc         r10, 0
+    stw         r10, r11[0]             // Clear ready
+    ldw         r11, r4[1]
+    out         res[r11], r9
+
+XUH_EndTurn:
+    clrsr       XS1_SR_FAST_SET(0, 1)
+    ldw         r11, sp[SP_FULL_SPEED]
+    bt          r11, XUH_RestoreTick
+    eeu         res[r2]                 // Packet handlers disabled all events
+    bu          XUH_HsRescan
+
+XUH_RestoreTick:
+    ldw         r11, sp[SP_NEXT_TIME]   // Restore the absolute deadline, not now + 125 us
+    setd        res[r2], r11
+XUH_WaitForTick:
+    ldap        r11, XUH_Tick
+    setv        res[r2], r11
+    eeu         res[r2]
+    waiteu
+
+/* Scan positions 0-3 select OUT slots 0-3, 4-7 select IN slots 16-19. */
+#define SCAN_SLOTS                      8
+#define SCAN_IN_BASE                    16
+
+XUH_Schedule:
+    ldc         r3, 0
+    stw         r3, sp[SP_DEFERRED]
+    ldw         r10, sp[SP_FULL_SPEED]
+    bt          r10, XUH_Scan
+
+/* Check the signed time remaining on every pass, including idle wakeups.
+ * Only XUH_Tick advances SP_NEXT_TIME. The timer event can be taken only
+ * at waiteu, after its deadline and handler have both been set. */
+XUH_HsRescan:
+    ldw         r6, sp[SP_NEXT_TIME]
+    ldc         r7, HS_RESERVE_TICKS
+    gettime     r11
+    sub         r6, r6, r11
+    sub         r6, r6, r7
+    ashr        r6, r6, 32
+    bt          r6, XUH_RestoreTick
+    ldw         r3, sp[SP_DEFERRED]
+    ldc         r10, 0
+
+XUH_Scan:
+    ldw         r5, sp[SP_CHANS]
+    ldw         r6, sp[SP_SCAN]         // r6: scan position
+    ldc         r7, SCAN_SLOTS          // r7: positions left
+XUH_ScanNext:
+    mov         r8, r6                  // r8: channel array index
+    ldc         r9, SCAN_IN_BASE - 4
+    shr         r11, r6, 2              // 1 for an IN slot
+    bf          r11, XUH_ScanIndexed
+    add         r8, r6, r9
+XUH_ScanIndexed:
+    ldw         r4, r5[r8]
+    shr         r11, r3, r6
+    zext        r11, 1
+    add         r6, r6, 1
+    zext        r6, 3
+    bt          r11, XUH_ScanSkip
+    bt          r4, XUH_ScanFound
+XUH_ScanSkip:
+    sub         r7, r7, 1
+    bt          r7, XUH_ScanNext
+    bt          r10, XUH_Idle           // Full speed: tick timer still armed
+
+    /* A client may still be preparing its next packet. The admission
+     * check above leaves more than a scan and this delay before the SOF. */
+    gettime     r6
+    ldc         r7, HS_RESCAN_TICKS
+    add         r6, r6, r7
+    setd        res[r2], r6
+    ldap        r11, XUH_HsRescan
+    setv        res[r2], r11
+    waiteu
+XUH_ScanFound:
+    stw         r6, sp[SP_SCAN]         // Advance even if the transaction needs a retry
+    ldc         r6, SCAN_IN_BASE
+    lsu         r6, r8, r6              // Fall through to XUH_StartTransaction

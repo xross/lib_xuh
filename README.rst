@@ -42,6 +42,7 @@ Features
 * Low-level USB host support for XMOS XS2 and XS3 based devices
 * High-speed devices, and full-speed devices on XCORE.AI
 * Endpoint-level USB transfer interface
+* Multiple control or bulk transactions per high-speed microframe
 * Device enumeration, reporting the interfaces and endpoints of the device
 * Read-only mass storage class driver, with optional FatFs disk functions
 * Basic USB mass storage example and read-rate benchmark
@@ -62,9 +63,8 @@ Known issues
   (`#10 <https://github.com/xross/lib_xuh/issues/10>`__).
 * Full-speed devices are supported on XCORE.AI only, and low-speed devices
   not at all (`#11 <https://github.com/xross/lib_xuh/issues/11>`__).
-* At most one transaction is performed per microframe at high speed
-  (`#12 <https://github.com/xross/lib_xuh/issues/12>`__), and seven per frame
-  at full speed.
+* The full-speed scheduler performs at most seven transactions per frame.
+  The host does not yet schedule periodic transfers.
 * One device is enumerated, after reset. A device attached later, or
   re-attached, is not detected
   (`#13 <https://github.com/xross/lib_xuh/issues/13>`__).
