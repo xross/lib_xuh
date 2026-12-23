@@ -7,7 +7,7 @@
  * Each 125 us tick starts at an absolute deadline. After SOF, reset recovery
  * and the full-speed end-of-frame guard, XUH_Schedule selects a transaction.
  * XUH_HostScheduler.inc owns slot selection, retries and client notification.
- * The packet paths below return to it only after the USB handshake or timeout.
+ * The packet paths return after the handshake, timeout or ISO data packet.
  *
  * Endpoint structure (words), shared with XUH_Manager.xc, XUH_EpFunc.S and
  * XUH_EpFun.c:
@@ -20,6 +20,8 @@
  *   6 OUT: negative number of whole words
  *   7 OUT: tail bytes << 5
  *   8 endpoint number
+ *   9 ISO service period in microframes (0 for other transfers)
+ *  10 ISO maximum payload in bytes
  *
  * At high speed a byte takes 16.7 ns, so the paths from the device's PID to its
  * first word, round the word loops and from the end of a data packet to the ACK
@@ -41,6 +43,8 @@
 #define XFER_TIMEOUT                    (-2)
 #define XFER_STALL                      (-3)
 #define XFER_PROTOCOL                   (-4)
+#define XFER_CRC                        (-5)
+#define XFER_SIZE                       (-6)
 
 /* Times in reference clock ticks (100 MHz) */
 #define XUH_TICK                        12500   /* 125 us */
@@ -103,7 +107,7 @@
 #define SP_SCAN                         12      /* Position the next scan starts from */
 #define SP_RECOVER                      13      /* Ticks of reset recovery left */
 #define SP_CHANS                        14      /* Channel array */
-#define SP_DEFERRED                     15      /* Slots to retry on the next tick */
+#define SP_DEFERRED                     15      /* Retries and ISO slots already served */
 
 .globl XUH_IoLoop.nstackwords
 .globl XUH_IoLoop.maxthreads
@@ -494,40 +498,61 @@ XUD_IN_TxCrc_TailS2:
 .align 64
 .skip 0
 TxTail3s:
-    ldc        r6, 0
-	// Two tail byte
+    // Calculate all three bytes while they leave the port. Shifting in
+    // ones in the final step combines the zero flush and complement.
+    ldc         r6, 24
+    mkmsk       r10, 32
 XUD_IN_TxPid_TailS3:
-  outpw        res[TXD], r11, 8         // PID
-  outpw        res[TXD], r8, 24
-  crc8         r7, r8, r8, r9
-  crc8         r7, r8, r8, r9
-  crc8         r7, r8, r8, r9
-
-  crc32        r7, r6, r9               // r5: 0
-  not          r7, r7
-
+    outpw       res[TXD], r11, 8
+    outpw       res[TXD], r8, 24
+    crcn        r7, r8, r9, r6
+    crc32       r7, r10, r9
 XUD_IN_TxCrc_TailS3:
-  outpw        res[TXD], r7, 16
-  bu           XUH_OutSent
+    outpw       res[TXD], r7, 16
+    bu          XUH_OutSent
 
 XUH_OutSent:
+    ldw         r11, r4[9]
+    bt          r11, XUH_IsoOutSent
     ldap        r11, XUH_OutWord
     mov         r10, r11
     ldc         r9, 0
     bu          XUH_Receive
+
+XUH_IsoOutSent:
+    syncr       res[r1]                 // ISO ends with the data CRC, no reply
+    clre
+    ldc         r9, 0
+    bu          XUH_OutComplete
 
 /* ------------------------------------------------------------------------ */
 /* IN: token */
 XUH_In:
     ldap        r11, XUH_InTimeout
     setv        res[r2], r11
+    ldw         r6, r4[5]
+    ldw         r9, r4[9]
+    bt          r9, XUH_IsoIn
     ldap        r11, XUH_InEnd
     setv        res[r5], r11
     ldap        r11, XUH_InWord
-    mov         r10, r11
-    ldc         r9, 0
-    ldw         r6, r4[5]
     sub         r6, r6, 4               // XUH_InWord stores after counting
+    bu          XUH_InToken
+
+/* Count up to the end of the ISO buffer. The 257th word is padding for
+ * CRC and the last partial word; a valid packet has at most 256 full words.
+ * Do not let a malformed device write past the end before the size check. */
+#define ISO_BUFFER_WORDS 257
+XUH_IsoIn:
+    ldc         r9, ISO_BUFFER_WORDS
+    sub         r11, r9, 1
+    ldaw        r6, r6[r11]
+    neg         r9, r9
+    ldap        r11, XUH_IsoInEnd
+    setv        res[r5], r11
+    ldap        r11, XUH_IsoInWord
+XUH_InToken:
+    mov         r10, r11
     ldc         r3, CRC_INIT
     ldc         r8, CRC_POLY
     ldw         r11, r4[3]
@@ -537,14 +562,14 @@ XUH_In:
 /* Receive the device's answer: a data packet or a handshake. The PID is kept
  * until RxActive falls, as that leaves time for a high-speed device's first
  * word. All of it is done in event handlers, as in lib_xud, so an event can be
- * taken only at waiteu: never between storing a word and counting it.
+ * taken only at waiteu or waitet: never between storing a word and counting it.
  *
  * On entry the host's packet has been output, and
- *   r9  0
+ *   r9  0, or -ISO_BUFFER_WORDS for ISO IN
  *   r10 handler for each word after the PID
  * and the handlers have been set for the timer (no answer), RXD (XUH_RxPid) and
- * RxActive low. An IN has r3 CRC, r6 buffer - 4 and r8 CRC polynomial.
- * On RxActive low, r7 is the PID and r9 the number of words received. */
+ * RxActive low. An IN has r3 CRC, r6 indexed buffer base and r8 CRC polynomial.
+ * On RxActive low, r7 is the PID and r9 has advanced once per word. */
 XUH_Receive:
     ldc         r11, 8
     syncr       res[r1]
@@ -570,11 +595,37 @@ XUH_InWord:
     stw         r10, r6[r9]
     waiteu
 
-/* An answer to an OUT has no words. Count any, and discard them. */
+XUH_IsoInWord:
+    in          r10, res[r0]
+    CRC32_NEXT(r3, r10, r8, r9)
+    stw         r10, r6[r9]
+    waitet      r9                      // Fall through only when the buffer is full
+XUH_IsoDrain:
+    ldap        r11, XUH_OutWord        // Drain excess words without storing
+    setv        res[r0], r11
+    waiteu
+
+/* Count and discard words after an OUT token or an overlong ISO reply. */
 XUH_OutWord:
     in          r10, res[r0]
     add         r9, r9, 1
     waiteu
+
+XUH_IsoInEnd:
+    ashr        r11, r9, 32
+    bf          r11, XUH_IsoOverflow
+    ldc         r11, ISO_BUFFER_WORDS
+    add         r9, r9, r11             // Restore the common word count and base
+    ldw         r6, r4[5]
+    sub         r6, r6, 4
+    bu          XUH_InEnd
+
+XUH_IsoOverflow:
+    clre
+    in          r11, res[r5]
+    endin       r11, res[r0]
+    in          r10, res[r0]
+    bu          XUH_IsoTooLarge
 
 /* ------------------------------------------------------------------------ */
 /* End of the answer to an IN. As above, bru must end where XUH_InTail0 starts. */
@@ -614,9 +665,11 @@ XUH_InCrc1:
     crc32       r3, r10, r8
     ldc         r10, CRC_RESIDUE
     eq          r3, r3, r10
-    bf          r3, XUH_Pending         // Bad CRC: no handshake
+    bf          r3, XUH_InBadCrc
 
 XUH_InGood:                             // r9: words, r11: bits after them
+    ldw         r10, r4[9]
+    bt          r10, XUH_IsoInGood
     ldw         r10, r4[4]              // Expected PID
     eq          r10, r10, r7
     bf          r10, XUH_InOtherPid
@@ -655,7 +708,7 @@ XUH_InWordUnread:
     crc32       r3, r11, r8
     ldc         r6, CRC_RESIDUE
     eq          r3, r3, r6
-    bf          r3, XUH_Pending         // Bad CRC
+    bf          r3, XUH_InBadCrc
     add         r9, r9, 1
     ldw         r6, r4[5]
     sub         r6, r6, 4
@@ -663,12 +716,14 @@ XUH_InWordUnread:
     bu          XUH_InGood
 
 XUH_InNoWords:                          // A handshake, unless its one word is unread
-    ldc         r6, USB_PIDn_NAK
-    eq          r6, r6, r7
-    bt          r6, XUH_Pending
     ldc         r6, USB_PIDn_DATA0
     eq          r6, r6, r7
     bt          r6, XUH_InWordUnread
+    ldw         r6, r4[9]               // No handshakes or DATA1 on single-packet ISO
+    bt          r6, XUH_InProtocol
+    ldc         r6, USB_PIDn_NAK
+    eq          r6, r6, r7
+    bt          r6, XUH_Pending
     ldc         r6, USB_PIDn_DATA1
     eq          r6, r6, r7
     bt          r6, XUH_InWordUnread
@@ -678,6 +733,34 @@ XUH_InNoWords:                          // A handshake, unless its one word is u
     bf          r6, XUH_InProtocol
     sub         r9, r9, -XFER_STALL
     bu          XUH_InComplete
+
+/* ISO has no ACK, toggle or retry. Keep r9 and r11 in the normal completion
+ * format, including CRC bytes, until the client converts them to a length. */
+XUH_IsoInGood:
+    ldc         r10, USB_PIDn_DATA0
+    eq          r10, r10, r7
+    bf          r10, XUH_InProtocol
+    shl         r6, r9, 2
+    shr         r10, r11, 3
+    add         r6, r6, r10
+    sub         r6, r6, 2
+    ldw         r10, r4[10]
+    lsu         r10, r10, r6
+    bf          r10, XUH_InComplete
+XUH_IsoTooLarge:
+    ldc         r9, 0
+    sub         r9, r9, -XFER_SIZE
+    ldc         r11, 0
+    bu          XUH_InComplete
+
+XUH_InBadCrc:
+    ldw         r6, r4[9]
+    bf          r6, XUH_Pending
+    ldc         r9, 0
+    sub         r9, r9, -XFER_CRC
+    ldc         r11, 0
+    bu          XUH_InComplete
+
 XUH_InProtocol:
     ldc         r9, 0
     sub         r9, r9, -XFER_PROTOCOL

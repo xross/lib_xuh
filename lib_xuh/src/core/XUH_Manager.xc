@@ -34,6 +34,8 @@ typedef struct XUH_ep_info
     unsigned int word_length;           // 6
     unsigned int tail_length_bytes;     // 7
     unsigned int ep_addr;               // 8
+    unsigned int iso_period;            // 9 Microframes per service interval, 0 for non-ISO
+    unsigned int iso_max_bytes;         // 10 ISO payload limit
 } XUH_ep_info;
 
 XUH_ep_info xuh_ep_info[XUH_MAX_EPS * 2];
@@ -75,7 +77,7 @@ void XUH_IoLoop(XUX_chan epChans[]);
 
 /* Speed of the attached device: XUH_SPEED_HIGH or XUH_SPEED_FULL (xuh.h).
  * Set before the I/O loop starts, so before any transfer completes. */
-unsigned xuh_deviceSpeed = 0;
+unsigned xuh_deviceSpeed = ~0u;         // Unknown until reset completes
 
 /* How long a reset waits for a high-speed device's chirp before treating
  * the device as full speed. A device chirps within 6 ms of the reset. */
@@ -489,9 +491,7 @@ void XUH_Manager(chanend c_ep_out[], unsigned epChanCount_out,
      * have no timeout, so enumeration would hang. A second reset recovered
      * that stick in every test. Windows also resets twice during enumeration
      * (reset, GET_DESCRIPTOR, reset), so devices are used to it. */
-#ifndef __XS2A__
     int fullSpeed = 0;
-#endif
     for (int resetCount = 0; resetCount < 2; resetCount++)
     {
         if (resetCount)
@@ -610,10 +610,10 @@ void XUH_Manager(chanend c_ep_out[], unsigned epChanCount_out,
     XUD_HAL_Mode_DataTransfer();
 #endif
 
+    xuh_deviceSpeed = (unsigned)fullSpeed;
 #ifndef __XS2A__
     if (fullSpeed)
     {
-        xuh_deviceSpeed = 1; // XUH_SPEED_FULL
         printstr("XUH full-speed device\n");
     }
 #endif

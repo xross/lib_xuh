@@ -3,12 +3,14 @@
  * At high speed, keep serving ready slots while another transaction fits.
  * At full speed, serve at most one slot per eligible tick. Completion releases
  * the slot before notifying the client, so it can submit another packet.
+ * ISO uses the same deferred bitmap to limit service to one packet per slot
+ * in each eligible microframe, even when the client immediately re-arms it.
  *
  * r0, r1 and r2 remain the RXD port, TXD port and timer throughout.
  * r4 identifies the selected endpoint until the transaction ends.
  */
 
-/* The slots do not specify a maximum IN length. Allow for a 1024-byte
+/* Only ISO slots specify a maximum IN length. Allow for a 1024-byte
  * payload with worst-case bit stuffing (20 us), the response timeout and
  * 7 us for the slot scan, packet overhead, handshake and return to the tick
  * timer. Times are in 100 MHz reference ticks. */
@@ -84,7 +86,6 @@ XUH_HsRescan:
     ashr        r6, r6, 32
     bt          r6, XUH_RestoreTick
     ldw         r3, sp[SP_DEFERRED]
-    ldc         r10, 0
 
 XUH_Scan:
     ldw         r5, sp[SP_CHANS]
@@ -98,15 +99,30 @@ XUH_ScanNext:
     add         r8, r6, r9
 XUH_ScanIndexed:
     ldw         r4, r5[r8]
-    shr         r11, r3, r6
-    zext        r11, 1
+    ldc         r9, 1
+    shl         r9, r9, r6              // Slot bit, before advancing the scan
+    and         r11, r3, r9
     add         r6, r6, 1
     zext        r6, 3
     bt          r11, XUH_ScanSkip
-    bt          r4, XUH_ScanFound
+    bf          r4, XUH_ScanSkip
+    ldw         r11, r4[9]              // ISO period in microframes
+    bf          r11, XUH_ScanFound
+
+    /* ISO periods are powers of two. Anchor their phase at microframe 0.
+     * XUH_Tick has already incremented sofCounter for the current tick. */
+    sub         r11, r11, 1
+    ldw         r10, dp[sofCounter]
+    sub         r10, r10, 1
+    and         r11, r11, r10
+    bt          r11, XUH_ScanSkip
+    or          r3, r3, r9
+    stw         r3, sp[SP_DEFERRED]
+    bu          XUH_ScanFound
 XUH_ScanSkip:
     sub         r7, r7, 1
     bt          r7, XUH_ScanNext
+    ldw         r10, sp[SP_FULL_SPEED]
     bt          r10, XUH_Idle           // Full speed: tick timer still armed
 
     /* A client may still be preparing its next packet. The admission

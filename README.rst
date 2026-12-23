@@ -43,6 +43,7 @@ Features
 * High-speed devices, and full-speed devices on XCORE.AI
 * Endpoint-level USB transfer interface
 * Multiple control or bulk transactions per high-speed microframe
+* High-speed isochronous IN and OUT, one transaction per service interval
 * Device enumeration, reporting the interfaces and endpoints of the device
 * Read-only mass storage class driver, with optional FatFs disk functions
 * Basic USB mass storage example and read-rate benchmark
@@ -64,7 +65,8 @@ Known issues
 * Full-speed devices are supported on XCORE.AI only, and low-speed devices
   not at all (`#11 <https://github.com/xross/lib_xuh/issues/11>`__).
 * The full-speed scheduler performs at most seven transactions per frame.
-  The host does not yet schedule periodic transfers.
+  Isochronous transfers require high speed. High-bandwidth endpoints and
+  bandwidth reservation are not supported.
 * One device is enumerated, after reset. A device attached later, or
   re-attached, is not detected
   (`#13 <https://github.com/xross/lib_xuh/issues/13>`__).

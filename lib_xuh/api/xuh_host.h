@@ -18,11 +18,8 @@
 #include "xuh.h"
 #include "xuh_config.h"
 
-/* Result of every host and class driver call.
- * The transport does not yet detect timeouts, stalls or disconnection: a
- * transfer to a device that stops responding blocks. TIMEOUT, STALL and
- * DISCONNECTED are reserved so that callers can handle them now and signatures
- * need not change when the transport reports them. */
+/* Result of host and class driver calls. XUH_Host_TransferStatus() maps
+ * ISO CRC and size errors to XUH_ERR_IO. Disconnection is not yet detected. */
 typedef enum {
     XUH_OK = 0,
     XUH_ERR_PROTOCOL,     /* Malformed or short descriptor or reply */

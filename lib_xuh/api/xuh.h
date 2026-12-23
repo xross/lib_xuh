@@ -31,25 +31,39 @@ unsigned XUH_GetDeviceSpeed(void);
 #define XUH_XFER_ERR_TIMEOUT  (-2) /* No response from the device */
 #define XUH_XFER_ERR_STALL    (-3) /* The device answered STALL */
 #define XUH_XFER_ERR_PROTOCOL (-4) /* An unexpected packet */
+#define XUH_XFER_ERR_CRC      (-5) /* Corrupt isochronous IN packet */
+#define XUH_XFER_ERR_SIZE     (-6) /* Isochronous payload exceeds wMaxPacketSize */
 
 XUH_Ep XUH_InitEp(chanend c);
 
 /* Bind an idle, non-control channel slot to a device bEndpointAddress.
  * Channel slots are independent of USB endpoint numbers. The caller must use
  * an IN slot for an IN address and an OUT slot for an OUT address. Resets the
- * data toggle to DATA0; call after SET_CONFIGURATION, before the first transfer.
+ * data toggle to DATA0 and disables ISO; call after SET_CONFIGURATION, before
+ * the first transfer.
  * Returns 0, or -1 for a null handle/reserved or control endpoint address. */
 int XUH_SetEndpointAddress(XUH_Ep ep, unsigned address);
 
+/* Configure an idle, bound high-speed ISO slot after enumeration. Pass the
+ * endpoint descriptor's wMaxPacketSize and bInterval. Only one DATA0 packet
+ * per service interval is supported. Returns 0 on success, -1 for an invalid
+ * slot, speed or descriptor. Use the normal IN or OUT call for each packet. */
+int XUH_ConfigureIsoEndpoint(XUH_Ep ep, unsigned maxPacketSize, unsigned interval);
+
+/* The receiver copies a packet before it can check its length. Provide room
+ * for a full high-speed packet and the CRC even for a small feedback endpoint. */
+#define XUH_ISO_IN_BUFFER_BYTES (1024 + 4)
 
 /* Receive one packet into `buffer` and return its length in bytes, or a
- * negative XUH_XFER_ERR_ code. `buffer` must be word aligned and hold the
- * endpoint's maximum packet size plus 4 bytes: whole received words,
- * including the CRC, are stored. */
+ * negative XUH_XFER_ERR_ code. `buffer` must be word aligned and hold
+ * XUH_ISO_IN_BUFFER_BYTES for ISO, otherwise the endpoint's maximum packet
+ * size plus 4 bytes. ISO packets are never acknowledged or retried. */
 int XUH_InTransfer(XUH_Ep ep, unsigned char buffer[]);
 
-/* Send one packet. `buffer` must be word aligned. Return 0, or a negative
- * XUH_XFER_ERR_ code. */
+/* Send one packet. `buffer` must be word aligned and readable in whole
+ * words (at least one word, even for a zero-length packet). Return 0, or a
+ * negative XUH_XFER_ERR_ code. For ISO, success means transmission has
+ * finished; the device does not send a handshake. */
 int XUH_OutTransfer(XUH_Ep ep, unsigned char buffer[], unsigned length);
 int XUH_SetupTransfer(XUH_Ep ep, unsigned char buffer[8]);
 

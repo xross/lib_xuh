@@ -4,6 +4,10 @@ lib_xuh change log
 UNRELEASED
 ----------
 
+  * ADDED:     XUH_ConfigureIsoEndpoint() for single-transaction high-speed
+    isochronous IN and OUT, with descriptor-based service intervals
+  * FIXED:     A three-byte high-speed OUT packet could end before its CRC
+    when six other logical cores were busy
   * ADDED:     Multiple transactions per high-speed microframe. A slot that
     needs a retry waits until the next microframe without blocking other slots
   * CHANGED:   Separated round-robin host scheduling and client notification
