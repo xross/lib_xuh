@@ -122,12 +122,14 @@ most one transaction. At both speeds:
 * Only start-of-frame packets are sent for 20 ms after the reset.
 * The channel slots are served in turn, so that an endpoint that keeps
   answering NAK does not hold up the others.
-* The CRC16 of each received data packet is checked. A packet that fails is not
-  acknowledged, so the device sends it again.
-* The data toggle is checked on IN slots bound to an endpoint other than 0: a
-  repeated packet is acknowledged and dropped.
-* A device that does not answer within 5 µs at high speed, or 20 µs at full
-  speed, or answers with STALL or an unexpected packet, ends the transfer with
+* The host checks the CRC16 of each received data packet. For control and
+  bulk transfers it retries a packet with a bad CRC. For isochronous (ISO)
+  transfers it reports the error to the client.
+* The host checks the data toggle on bulk IN slots. It acknowledges and
+  drops a repeated packet.
+* For control and bulk transfers, a device that does not answer within 5 µs at
+  high speed or 20 µs at full speed, or answers with STALL or an unexpected
+  packet, ends the transfer with
   a negative result:
   ``XUH_XFER_ERR_TIMEOUT``, ``XUH_XFER_ERR_STALL`` or ``XUH_XFER_ERR_PROTOCOL``.
   ``XUH_Host_TransferStatus()`` converts a result to an ``XUH_Status``.
@@ -137,9 +139,56 @@ MIPS, as with ``lib_xud``: with a 600 MHz system clock, no more than seven
 logical cores may be running on its tile. It uses fast mode during each
 transaction.
 
-A receive buffer must hold the endpoint's maximum packet size plus 4 bytes. The
-transport stores whole received words, including the CRC, and a packet that is
-dropped is received into the same buffer.
+The host calculates CRC16 as it streams OUT data, with no separate pass
+over the transmit buffer. For payloads of one or two bytes, it prepares
+the CRC in registers before sending the packet.
+
+Control and bulk receive buffers must hold the endpoint's maximum packet
+size plus 4 bytes. The transport stores whole received words, including
+the CRC. For ISO IN use the buffer size below.
+
+High-speed isochronous endpoints
+--------------------------------
+
+After enumeration, select the streaming alternate setting on the device.
+Claim a slot for each ISO endpoint and configure it with the descriptor's
+``wMaxPacketSize`` and ``bInterval``. For example, given a high-speed ISO IN
+descriptor ``desc`` of type ``XUH_EndpointInfo``:
+
+.. code-block:: c
+
+    XUH_Ep in;
+    static uint32_t packet[XUH_ISO_IN_BUFFER_BYTES / sizeof(uint32_t)];
+    if (XUH_Host_ClaimEndpoint(&host, desc.address, &in) == XUH_OK &&
+        XUH_ConfigureIsoEndpoint(in, desc.maxPacketSize, desc.interval) == 0) {
+        int bytes = XUH_InTransfer(in, (unsigned char *)packet);
+        /* A zero-length packet is valid. A negative result is an error. */
+    }
+
+``XUH_ConfigureIsoEndpoint()`` accepts payloads of 1 to 1024 bytes and
+``bInterval`` from 1 to 16. It returns -1 for invalid settings, endpoint 0,
+full speed or a high-bandwidth descriptor. Calling ``XUH_SetEndpointAddress()``
+on an idle slot restores non-ISO transfers.
+
+Submit one packet per call. The host can serve a ready ISO slot once every
+``2^(bInterval - 1)`` microframes, starting at microframe zero. For example,
+interval 1 allows one audio packet every 125 µs and interval 4 allows one
+feedback packet every 1 ms. Slots share the round-robin scheduler. It does
+not reserve bandwidth or queue a packet for a missed interval. Use separate
+client tasks if one blocking call could delay another endpoint.
+
+* ``XUH_OutTransfer()`` sends DATA0 and returns 0 after transmission. The
+  device does not acknowledge the data. The host rejects an oversized packet
+  before it sends the token.
+* ``XUH_InTransfer()`` accepts DATA0 without sending an ACK. Provide a
+  word-aligned buffer of ``XUH_ISO_IN_BUFFER_BYTES`` (1028 bytes), even for
+  feedback. The receiver checks the endpoint limit after reception. If the
+  packet exceeds the buffer size, it discards the excess bytes.
+* The host never retries ISO packets. The transfer returns
+  ``XUH_XFER_ERR_CRC`` for a bad CRC, ``XUH_XFER_ERR_SIZE`` for a payload
+  above the configured limit, ``XUH_XFER_ERR_PROTOCOL`` for a wrong data
+  PID or handshake, or ``XUH_XFER_ERR_TIMEOUT`` for no reply to IN.
+  ``XUH_Host_TransferStatus()`` maps CRC and size errors to ``XUH_ERR_IO``.
 
 Host scheduling and transaction execution
 -----------------------------------------
@@ -157,9 +206,9 @@ There is no channel or task switch between them.
    and direction. It sends the token, transfers the data and handles the
    handshake or timeout. It does not scan the slot table.
 4. On completion, the scheduler clears the ready flag and sends the result
-   to the client. For a NAK, bad CRC or repeated data packet, it leaves the
-   slot ready and sends no result. It skips that slot for the rest of the
-   tick. A successful transfer does not have this restriction.
+   to the client. For a control or bulk retry, it leaves the slot ready and
+   sends no result. It skips that slot for the rest of the tick. It also
+   skips any ISO slot that has already had its turn.
 
 At full speed the host then waits for the next tick. At high speed it
 checks the time left before the next SOF and scans again. If no slot can
@@ -167,8 +216,8 @@ run, the host waits 4 µs before checking again. Thus a client that prepares
 another packet after the scan can still use the same microframe.
 
 With the default settings, the high-speed host starts a scan only if at
-least 32 µs remain. The slot does not specify the maximum IN packet size,
-so the host allows 20 µs for up to 1024 bytes with bit stuffing, 5 µs for
+least 32 µs remain. The host uses one budget for all slots. It allows
+20 µs for up to 1024 bytes with bit stuffing, 5 µs for
 the response timeout and 7 µs for the scan, protocol overhead and completion.
 This conservative budget applies even to short transfers. The next SOF
 uses its original deadline, independent of the number of transactions.

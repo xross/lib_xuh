@@ -14,7 +14,12 @@ XUH_TxTransfer:
 
 
 XUH_TxTransferRetry:
-
+    ldw        r4, r0[9]                        // ISO service period, or 0
+    bf         r4, XUH_TxSelectToken
+    ldw        r4, r0[10]                       // Reject oversized ISO OUT before publishing it
+    lsu        r4, r4, r2
+    bt         r4, XUH_TxTooLarge
+XUH_TxSelectToken:
     bt         r3, XUH_TxTransfer_StoreToken_Setup
     ldaw       r11, dp[Token_Out]
     bu         XUH_TxTransfer_StoreToken
@@ -71,9 +76,8 @@ XUH_TxTransfer_DataRdy:
     lsu         r2, r2, r4
     bt          r2, XUH_TxTransfer_Error
 
-//XUH_SetupTransfer_LoadEpType:
-  //  ldw         r11, r0[5]                      // Don't do any toggling for ISO
-   // bf          r11, XUH_SetupTransfer_DonePid
+    ldw         r11, r0[9]                      // ISO OUT always sends DATA0
+    bt          r11, XUH_SetupTransfer_DonePid
 
 XUH_TxTransfer_PidToggle:                          //
     ldw         r11, r0[4]                      // Load EP PID from structure
@@ -95,6 +99,11 @@ XUH_TxTransfer_Reset:
 
 XUH_TxTransfer_Error:
     mov         r0, r11
+    bu          XUH_TxTransfer_Return
+
+XUH_TxTooLarge:
+    ldc         r0, 0
+    sub         r0, r0, 6                       // XUH_XFER_ERR_SIZE
     bu          XUH_TxTransfer_Return
 
 .size XUH_TxTransfer, .-XUH_TxTransfer
