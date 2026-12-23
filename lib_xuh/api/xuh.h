@@ -35,6 +35,7 @@ unsigned XUH_GetDeviceSpeed(void);
 #define XUH_XFER_ERR_BUSY     (-7) /* Slot has a transfer or an unread result */
 #define XUH_XFER_ERR_INVALID  (-8) /* Invalid slot, buffer or operation */
 #define XUH_XFER_PENDING      (-9) /* Poll again; the transfer is still active */
+#define XUH_XFER_ERR_MISSED  (-10) /* ISO deadline passed; no token sent */
 
 XUH_Ep XUH_InitEp(chanend c);
 
@@ -64,6 +65,20 @@ int XUH_ConfigureIsoEndpoint(XUH_Ep ep, unsigned maxPacketSize, unsigned interva
 int XUH_SubmitIn(XUH_Ep ep, unsigned char buffer[]);
 int XUH_SubmitOut(XUH_Ep ep, unsigned char buffer[], unsigned length);
 int XUH_SubmitSetup(XUH_Ep ep, unsigned char buffer[8]);
+
+/* Next SOF tick after the current high-speed microframe. Use after enumeration.
+ * Read once to plan a sequence; the counter wraps modulo 2^32. */
+unsigned XUH_GetNextTick(void);
+
+/* Queue one high-speed ISO packet for a specific service tick. offset is in
+ * 10 ns reference ticks from the nominal SOF deadline (1..9000). IN requires
+ * length zero and XUH_ISO_IN_BUFFER_BYTES of storage. OUT takes a byte count.
+ * Submit all slots before their SOF, less than 2^31 microframes ahead, with
+ * space between offsets for the preceding packet and a slot scan. Ordinary
+ * traffic can delay admission. Poll as usual; a missed deadline is an error,
+ * never a transmission in a later microframe. */
+int XUH_SubmitIsoAt(XUH_Ep ep, unsigned char buffer[], unsigned length,
+                    unsigned tick, unsigned offset);
 
 /* Return XUH_XFER_PENDING without waiting, or collect the same result as
  * the blocking call and release the slot. An idle slot returns

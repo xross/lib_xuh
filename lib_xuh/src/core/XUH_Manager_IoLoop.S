@@ -21,10 +21,11 @@
  *   8 endpoint number
  *   9 ISO service period in microframes (0 for other transfers)
  *  10 ISO maximum payload in bytes
- *  11 client state (idle, asynchronous or blocking)
+ *  11 client state (idle, asynchronous, blocking or timed)
  *  12 transfer result
- *  13 service tick
+ *  13 target tick while timed, then service tick
  *  14 IN slot flag
+ *  15 timed ISO offset from the nominal SOF deadline
  *
  * At high speed a byte takes 16.7 ns, so the paths from the device's PID to its
  * first word, round the word loops and from the end of a data packet to the ACK
@@ -49,6 +50,7 @@
 #define XFER_PROTOCOL                   (-4)
 #define XFER_CRC                        (-5)
 #define XFER_SIZE                       (-6)
+#define XFER_MISSED                     (-10)
 
 /* Times in reference clock ticks (100 MHz) */
 #define XUH_TICK                        12500   /* 125 us */
@@ -103,7 +105,7 @@
 #endif
 
 /* Stack frame */
-#define STACKWORDS                      16
+#define STACKWORDS                      20
 #define SP_NEXT_TIME                    8       /* Of the next tick */
 #define SP_FULL_SPEED                   9
 #define SP_RESPONSE_TIMEOUT             10
@@ -112,6 +114,9 @@
 #define SP_RECOVER                      13      /* Ticks of reset recovery left */
 #define SP_CHANS                        14      /* Channel array */
 #define SP_DEFERRED                     15      /* Retries and ISO slots already served */
+#define SP_TIMED_EP                     16      /* Earliest timed ISO slot in this scan */
+#define SP_TIMED_OFFSET                 17
+#define SP_TIMED_BIT                    18
 
 .globl XUH_IoLoop.nstackwords
 .globl XUH_IoLoop.maxthreads

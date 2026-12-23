@@ -50,8 +50,11 @@ USB clock offsets of 0, 5.6 and 11.1 ns. The peer checks the ACK time for a
 zero-length DATA1 status packet after SETUP. It then checks 48-byte ISO IN
 and OUT packets in each of ten consecutive microframes. It injects a CRC
 error, checks feedback in microframe eight, and NAKs a bulk OUT once. The
-client leaves the bulk result unread until the end, checks the original
-service tick, and switches back to blocking OUT with the next data PID.
+client leaves the bulk result unread during duplex traffic, checks the
+original service tick, and switches back to blocking OUT with the next
+data PID. The peer then checks that an expired ISO request sends no token.
+It checks timed ISO pairs at SOF + 20 and 60 µs in both orders, with a
+500 ns tolerance at the UTMI boundary.
 
 ``test_hs_load`` sends and receives high-speed packets of 512 bytes and of every
 tail length while six other threads run without waiting. That leaves the host

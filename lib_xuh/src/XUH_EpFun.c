@@ -98,10 +98,33 @@ int XUH_SubmitSetup(XUH_Ep ep, unsigned char buffer[8])
     return submit((XUH_ep_info *)ep, buffer, 8, 0, 1, XUH_SLOT_ASYNC);
 }
 
+unsigned XUH_GetNextTick(void)
+{
+    unsigned tick;
+    __asm__ volatile("ldw %0, dp[sofCounter]" : "=r"(tick) :: "memory");
+    return tick;
+}
+
+int XUH_SubmitIsoAt(XUH_Ep ep, unsigned char buffer[], unsigned length,
+                    unsigned tick, unsigned offset)
+{
+    XUH_ep_info *info = (XUH_ep_info *)ep;
+    if (!info || !info->iso_period || (tick & (info->iso_period - 1)) ||
+        !offset || offset > 9000 || (info->is_in && length))
+        return XUH_XFER_ERR_INVALID;
+    if (info->state != XUH_SLOT_IDLE) return XUH_XFER_ERR_BUSY;
+    if (!buffer || ((unsigned)buffer & 3u)) return XUH_XFER_ERR_INVALID;
+    if (length > info->iso_max_bytes) return XUH_XFER_ERR_SIZE;
+    info->tick = tick;
+    info->offset = offset;
+    return submit(info, buffer, length, info->is_in, 0, XUH_SLOT_TIMED);
+}
+
 int XUH_PollTransfer(XUH_Ep ep)
 {
     XUH_ep_info *info = (XUH_ep_info *)ep;
-    if (!info || info->state != XUH_SLOT_ASYNC) return XUH_XFER_ERR_INVALID;
+    if (!info || (info->state != XUH_SLOT_ASYNC && info->state != XUH_SLOT_TIMED))
+        return XUH_XFER_ERR_INVALID;
     if (*(volatile unsigned *)info->chan_array_ptr) return XUH_XFER_PENDING;
     return collect(info);
 }

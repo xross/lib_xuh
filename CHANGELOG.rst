@@ -4,6 +4,8 @@ lib_xuh change log
 UNRELEASED
 ----------
 
+  * ADDED:     XUH_GetNextTick() and XUH_SubmitIsoAt() for high-speed ISO
+    packets at specified microframes and offsets from SOF
   * ADDED:     XUH_SubmitIn(), XUH_SubmitOut(), XUH_SubmitSetup() and
     XUH_PollTransfer() for one outstanding packet per slot. XUH_GetTransferTick()
     reports the tick of the final transaction
