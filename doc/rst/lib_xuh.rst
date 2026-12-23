@@ -87,14 +87,58 @@ endpoint in an ``XUH_Device``. It does not interpret the device class.
 One device is enumerated, after reset: a second call returns
 ``XUH_ERR_UNSUPPORTED``.
 
-Every call returns an ``XUH_Status``. The codes for timeouts, stalls and
-disconnection are reserved until the transport can report them; until then a
-transfer to a device that stops responding blocks.
+Every call returns an ``XUH_Status``, which reports timeouts
+(``XUH_ERR_TIMEOUT``) and stalls (``XUH_ERR_STALL``).
+``XUH_ERR_DISCONNECTED`` is reserved.
 
 An application that handles a device class itself can find an interface with
 ``XUH_Device_FindInterface()``, bind channel slots to its endpoints with
 ``XUH_Host_ClaimEndpoint()`` and use the transfers in ``xuh.h``, and
-``XUH_Host_ControlIn()`` and ``XUH_Host_ControlNoData()`` for control requests.
+``XUH_Host_ControlIn()``, ``XUH_Host_ControlOut()`` and
+``XUH_Host_ControlNoData()`` for control requests.
+
+Full-speed devices
+==================
+
+On XCORE.AI, a device that does not answer the bus reset with a high-speed
+chirp within 7 ms is a full-speed device. The host finishes a 50 ms reset and
+runs the bus at full speed. ``XUH_GetDeviceSpeed()``, and the ``speed`` of
+the ``XUH_Device``, give the speed: ``XUH_SPEED_HIGH`` or ``XUH_SPEED_FULL``.
+Low-speed devices are not supported, and nor are full-speed devices on
+XCORE-200.
+
+Mass storage needs high speed: ``XUH_Msc_Open()`` returns
+``XUH_ERR_UNSUPPORTED`` for a full-speed device.
+
+Transport
+=========
+
+One I/O loop, in ``XUH_Manager()``, serves both speeds. It divides time into
+125 µs ticks. At high speed each tick is a microframe and carries at most one
+transaction. At full speed eight ticks make a 1 ms frame, and each of the first
+seven carries at most one. At both speeds:
+
+* Only start-of-frame packets are sent for 20 ms after the reset.
+* The channel slots are served in turn, so that an endpoint that keeps
+  answering NAK does not hold up the others.
+* The CRC16 of each received data packet is checked. A packet that fails is not
+  acknowledged, so the device sends it again.
+* The data toggle is checked on IN slots bound to an endpoint other than 0: a
+  repeated packet is acknowledged and dropped.
+* A device that does not answer within 5 µs at high speed, or 20 µs at full
+  speed, or answers with STALL or an unexpected packet, ends the transfer with
+  a negative result:
+  ``XUH_XFER_ERR_TIMEOUT``, ``XUH_XFER_ERR_STALL`` or ``XUH_XFER_ERR_PROTOCOL``.
+  ``XUH_Host_TransferStatus()`` converts a result to an ``XUH_Status``.
+
+At high speed the logical core that runs ``XUH_Manager()`` needs at least 85
+MIPS, as with ``lib_xud``: with a 600 MHz system clock, no more than seven
+logical cores may be running on its tile. It uses fast mode during each
+transaction.
+
+A receive buffer must hold the endpoint's maximum packet size plus 4 bytes. The
+transport stores whole received words, including the CRC, and a packet that is
+dropped is received into the same buffer.
 
 Mass storage
 ============

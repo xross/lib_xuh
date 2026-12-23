@@ -40,6 +40,7 @@ Features
 ********
 
 * Low-level USB host support for XMOS XS2 and XS3 based devices
+* High-speed devices, and full-speed devices on XCORE.AI
 * Endpoint-level USB transfer interface
 * Device enumeration, reporting the interfaces and endpoints of the device
 * Read-only mass storage class driver, with optional FatFs disk functions
@@ -51,16 +52,19 @@ Features
 Known issues
 ************
 
-* USB support is experimental. Transfers can block indefinitely
-  (`#8 <https://github.com/xross/lib_xuh/issues/8>`__);
-  disconnect detection and recovery are incomplete
+* USB support is experimental. A device that does not answer, or answers with
+  STALL, ends the transfer with an error, but one that keeps answering NAK
+  blocks it indefinitely
+  (`#8 <https://github.com/xross/lib_xuh/issues/8>`__). Disconnect detection
+  and recovery are incomplete
   (`#9 <https://github.com/xross/lib_xuh/issues/9>`__).
-* NYET responses to OUT transfers are not handled
+* A NYET response to an OUT transfer is taken as an ACK, and PING is not used
   (`#10 <https://github.com/xross/lib_xuh/issues/10>`__).
-* Only high-speed devices are supported; full-speed and low-speed devices are
-  not (`#11 <https://github.com/xross/lib_xuh/issues/11>`__).
-* The transport performs at most one transaction per microframe
-  (`#12 <https://github.com/xross/lib_xuh/issues/12>`__).
+* Full-speed devices are supported on XCORE.AI only, and low-speed devices
+  not at all (`#11 <https://github.com/xross/lib_xuh/issues/11>`__).
+* At most one transaction is performed per microframe at high speed
+  (`#12 <https://github.com/xross/lib_xuh/issues/12>`__), and seven per frame
+  at full speed.
 * One device is enumerated, after reset. A device attached later, or
   re-attached, is not detected
   (`#13 <https://github.com/xross/lib_xuh/issues/13>`__).
