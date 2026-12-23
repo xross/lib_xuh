@@ -75,6 +75,17 @@ void XUH_Host_ReportActivity(XUH_Host *host, XUH_Activity activity)
     if (host->activity) host->activity(activity);
 }
 
+XUH_Status XUH_Host_TransferStatus(int result)
+{
+    if (result >= 0) return XUH_OK;
+    switch (result) {
+    case XUH_XFER_ERR_TIMEOUT: return XUH_ERR_TIMEOUT;
+    case XUH_XFER_ERR_STALL: return XUH_ERR_STALL;
+    case XUH_XFER_ERR_PROTOCOL: return XUH_ERR_PROTOCOL;
+    default: return XUH_ERR_IO;
+    }
+}
+
 XUH_Status XUH_Host_ControlIn(XUH_Host *host, unsigned requestType, unsigned request,
                               unsigned value, unsigned index,
                               uint8_t *buffer, unsigned length, unsigned *received)
@@ -84,16 +95,18 @@ XUH_Status XUH_Host_ControlIn(XUH_Host *host, unsigned requestType, unsigned req
      * bytes past its payload. Receive here and copy only the payload out. */
     uint8_t packet[EP0_PACKET_MAX + 8] XUH_WORD_ALIGNED;
     unsigned total = 0;
+    int result;
 
     if (received) *received = 0;
     compose_setup(setup, requestType, request, value, index, length);
-    XUH_SetupTransfer(host->ep0Out, setup);
+    result = XUH_SetupTransfer(host->ep0Out, setup);
+    if (result < 0) return XUH_Host_TransferStatus(result);
 
     /* Data stage: packets until the requested length or a short packet. */
     while (total < length) {
         int count = XUH_InTransfer(host->ep0In, packet);
-        if (count < 0 || (unsigned)count > host->maxPacketSize0)
-            return XUH_ERR_IO;
+        if (count < 0) return XUH_Host_TransferStatus(count);
+        if ((unsigned)count > host->maxPacketSize0) return XUH_ERR_IO;
         unsigned copy = (unsigned)count < length - total ? (unsigned)count : length - total;
         memcpy(buffer + total, packet, copy);
         total += copy;
@@ -101,7 +114,8 @@ XUH_Status XUH_Host_ControlIn(XUH_Host *host, unsigned requestType, unsigned req
     }
 
     /* Status stage: zero-length OUT */
-    XUH_OutTransfer(host->ep0Out, setup, 0);
+    result = XUH_OutTransfer(host->ep0Out, setup, 0);
+    if (result < 0) return XUH_Host_TransferStatus(result);
     if (received) *received = total;
     return XUH_OK;
 }
@@ -111,11 +125,14 @@ XUH_Status XUH_Host_ControlNoData(XUH_Host *host, unsigned requestType, unsigned
 {
     uint8_t setup[8] XUH_WORD_ALIGNED;
     uint8_t packet[EP0_PACKET_MAX + 8] XUH_WORD_ALIGNED;
+    int result;
 
     compose_setup(setup, requestType, request, value, index, 0);
-    XUH_SetupTransfer(host->ep0Out, setup);
+    result = XUH_SetupTransfer(host->ep0Out, setup);
+    if (result < 0) return XUH_Host_TransferStatus(result);
     /* Status stage: zero-length IN */
-    return XUH_InTransfer(host->ep0In, packet) < 0 ? XUH_ERR_IO : XUH_OK;
+    result = XUH_InTransfer(host->ep0In, packet);
+    return result < 0 ? XUH_Host_TransferStatus(result) : XUH_OK;
 }
 
 XUH_Status XUH_Host_ClaimEndpoint(XUH_Host *host, unsigned address, XUH_Ep *ep)
@@ -227,6 +244,7 @@ static XUH_Status enumerate(XUH_Host *host, XUH_Device *device)
     device->vendorId = (uint16_t)read_le16(desc + 8);
     device->productId = (uint16_t)read_le16(desc + 10);
     device->bcdDevice = (uint16_t)read_le16(desc + 12);
+    device->speed = (uint8_t)XUH_GetDeviceSpeed();
 
     /* The configuration descriptor header gives the length of the whole
      * configuration: every interface, endpoint and class descriptor. */

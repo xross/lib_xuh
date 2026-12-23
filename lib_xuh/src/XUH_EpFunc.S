@@ -62,7 +62,14 @@ XUH_TxTransfer_DataRdy:
    // testct      r11, res[r10]                   // Test for RESET/SUSPEND exception
    // bt          r11, XUH_SetupTransfer_Reset
 
-    in          r11, res[r10]                   // Data sent okay
+    in          r11, res[r10]                   // Data sent okay, or an error
+
+    // A transfer error code is -16..-1: return it, without toggling the PID.
+    // On success the loop sends 0.
+    ldc         r4, 16
+    add         r2, r11, r4
+    lsu         r2, r2, r4
+    bt          r2, XUH_TxTransfer_Error
 
 //XUH_SetupTransfer_LoadEpType:
   //  ldw         r11, r0[5]                      // Don't do any toggling for ISO
@@ -84,6 +91,10 @@ XUH_TxTransfer_Return:
 
 XUH_TxTransfer_Reset:
     mkmsk       r0, 32                           // Return -1
+    bu          XUH_TxTransfer_Return
+
+XUH_TxTransfer_Error:
+    mov         r0, r11
     bu          XUH_TxTransfer_Return
 
 .size XUH_TxTransfer, .-XUH_TxTransfer
@@ -218,6 +229,13 @@ XUH_InTransfer:
 
     in         r0, res[r10]                  // get length over channel
     in         r1, res[r10]                     // Tail length
+
+    // A transfer error code (-16..-1) in place of the word count: return it
+    ldc        r2, 16
+    add        r11, r0, r2
+    lsu        r11, r11, r2
+    bt         r11, XUH_InTransfer_ReturnOk
+
     shr        r1, r1, 3   
     shl        r0, r0, 2
     add        r0, r1, r0
