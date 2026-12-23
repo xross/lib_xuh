@@ -22,7 +22,7 @@ documentation where appropriate; do not duplicate shared xskills instructions.
   with `-mno-dual-issue`: the assembly entry points use the single-issue
   calling convention.
 - `XUH_Manager.xc`, `XUH_EpFunc.S`, `XUH_EpFun.c` and the I/O loop share a
-  nine-word endpoint structure (documented in `XUH_Manager_IoLoop.S`).
+  common endpoint structure (documented in `XUH_Manager_IoLoop.S`).
   Append fields; never insert or reorder them.
 - Tests: see `tests/README.rst`.
 - The XS3 `crc32`/`crc8` instructions shift data in behind the CRC. USB CRC16
@@ -33,4 +33,3 @@ documentation where appropriate; do not duplicate shared xskills instructions.
   with few threads busy, or a few packets, does not show that it is met.
 - On XS3 the line-state flags are swapped, so a full-speed attach prints
   `LOW speed dev detected!` on hardware (and `FULL speed` in the simulator).
-

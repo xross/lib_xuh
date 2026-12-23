@@ -52,6 +52,14 @@ multiple packets fit in one microframe, that some start at least 75 µs after
 SOF and that no token starts in the last 30 µs. The test runs at three USB
 clock offsets. The UTMI peer models byte transfers, not physical bit stuffing.
 
+``test_hs_iso`` alternates ISO OUT and IN in the same high-speed microframe
+with six busy threads at the same three clock offsets as ``test_hs_load``.
+It checks DATA0, no handshakes or retries, packet
+lengths from zero to 1024 bytes, feedback every eight microframes, and
+recovery after size, CRC, PID, handshake and timeout errors. The peer also
+sends a malformed 1056-byte payload. The client checks the buffer guard,
+then rebinds both slots for bulk transfers and checks ACKs and toggles.
+
 ``test_slots`` runs at both speeds. The peer refuses every packet of a transfer
 on one slot, and checks that transfers on the last OUT and IN slots still get
 their turn. It checks the reset recovery period (shortened to 1 ms in this

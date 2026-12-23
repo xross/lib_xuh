@@ -91,6 +91,7 @@ void check_fs_transfers(chanend c_out[2], chanend c_in[2])
     if (result != XUH_XFER_ERR_TIMEOUT) fail("timeout result", result);
 
     if (XUH_GetDeviceSpeed() != XUH_SPEED_FULL) fail("speed", (int)XUH_GetDeviceSpeed());
+    if (XUH_ConfigureIsoEndpoint(in, 64, 1) == 0) fail("accepted full-speed ISO", 0);
     printstrln("PASS: full-speed IN tails, NAK, repeat, OUT tails, STALL and timeout");
     _Exit(0);
 }
