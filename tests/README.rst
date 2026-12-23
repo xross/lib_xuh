@@ -53,8 +53,10 @@ error, checks feedback in microframe eight, and NAKs a bulk OUT once. The
 client leaves the bulk result unread during duplex traffic, checks the
 original service tick, and switches back to blocking OUT with the next
 data PID. The peer then checks that an expired ISO request sends no token.
-It checks timed ISO pairs at SOF + 20 and 60 µs in both orders, with a
-500 ns tolerance at the UTMI boundary.
+It checks a request with insufficient timer lead time, followed by timed
+ISO pairs in both orders (20 and 60 µs, then 20 and 112.04 µs). The
+UTMI tolerance is 500 ns. A 48-byte IN request one reference tick beyond
+the latest allowed offset must be rejected.
 
 ``test_hs_load`` sends and receives high-speed packets of 512 bytes and of every
 tail length while six other threads run without waiting. That leaves the host
