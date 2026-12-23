@@ -13,7 +13,9 @@ UNRELEASED
     longer traps
   * ADDED:     XUH_Host_ControlOut(): control transfers with an OUT data stage
   * ADDED:     Check of the CRC16 and data toggle of received packets
-  * ADDED:     Simulator test of full-speed transfers
+  * ADDED:     Simulator tests of full-speed transfers, of every answer a device
+    can give, of every channel slot getting its turn, and of high-speed timing
+    with other logical cores busy
   * CHANGED:   Channel slots are served round robin, and OUT slot 3 is served
   * CHANGED:   Only start-of-frame packets are sent for 20 ms after the reset
   * CHANGED:   XUH_Manager() uses fast mode during each transaction
