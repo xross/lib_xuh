@@ -114,9 +114,10 @@ Transport
 =========
 
 One I/O loop, in ``XUH_Manager()``, serves both speeds. It divides time into
-125 µs ticks. At high speed each tick is a microframe and carries at most one
-transaction. At full speed eight ticks make a 1 ms frame, and each of the first
-seven carries at most one. At both speeds:
+125 µs ticks. At high speed each tick is a microframe and can carry several
+transactions, including successive packets on the same bulk endpoint. At full
+speed eight ticks make a 1 ms frame, and each of the first seven carries at
+most one transaction. At both speeds:
 
 * Only start-of-frame packets are sent for 20 ms after the reset.
 * The channel slots are served in turn, so that an endpoint that keeps
@@ -139,6 +140,42 @@ transaction.
 A receive buffer must hold the endpoint's maximum packet size plus 4 bytes. The
 transport stores whole received words, including the CRC, and a packet that is
 dropped is received into the same buffer.
+
+Host scheduling and transaction execution
+-----------------------------------------
+
+The scheduler and the packet code run on the same logical core. The assembly
+file ``XUH_Manager_IoLoop.S`` includes ``XUH_HostScheduler.inc`` directly.
+There is no channel or task switch between them.
+
+1. The I/O loop schedules each tick from the previous deadline. It sends
+   SOF when due. It skips scheduling during reset recovery and in the last
+   tick of each full-speed frame.
+2. At ``XUH_Schedule``, the host scheduler looks for a ready channel slot.
+   It starts after the last slot served, even if that transaction failed.
+3. At ``XUH_StartTransaction``, the packet code takes the selected endpoint
+   and direction. It sends the token, transfers the data and handles the
+   handshake or timeout. It does not scan the slot table.
+4. On completion, the scheduler clears the ready flag and sends the result
+   to the client. For a NAK, bad CRC or repeated data packet, it leaves the
+   slot ready and sends no result. It skips that slot for the rest of the
+   tick. A successful transfer does not have this restriction.
+
+At full speed the host then waits for the next tick. At high speed it
+checks the time left before the next SOF and scans again. If no slot can
+run, the host waits 4 µs before checking again. Thus a client that prepares
+another packet after the scan can still use the same microframe.
+
+With the default settings, the high-speed host starts a scan only if at
+least 32 µs remain. The slot does not specify the maximum IN packet size,
+so the host allows 20 µs for up to 1024 bytes with bit stuffing, 5 µs for
+the response timeout and 7 µs for the scan, protocol overhead and completion.
+This conservative budget applies even to short transfers. The next SOF
+uses its original deadline, independent of the number of transactions.
+
+The generic host is the only scheduler available. A USB exerciser would
+select transactions by time and order instead of scanning ready slots.
+The host API does not currently let an application specify token times.
 
 Mass storage
 ============
@@ -277,8 +314,8 @@ largest file in the root directory with FatFs ``f_read()``, 512 bytes, 4 KiB and
 the device. Build and run it as ``app_xuh_msc``, with ``app_xuh_msc_bench`` in
 the paths.
 
-The rates are those of one device on this transport, which performs at most one
-transaction per microframe; they are not a property of the device alone.
+The measured rates depend on the device, the time the client takes to submit
+each packet and the number of transactions that fit in each microframe.
 
 USB media player
 ================

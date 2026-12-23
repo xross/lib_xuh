@@ -46,16 +46,19 @@ transfer after each error checks that the transport recovers.
 
 ``test_hs_load`` sends and receives high-speed packets of 512 bytes and of every
 tail length while six other threads run without waiting. That leaves the host
-600 / 7 = 85.7 MIPS, close to the least it supports. The time at which its
-thread gets its turn, relative to the USB clock, repeats every seven ticks, so
-the test uses more packets than that: some timing faults show at only one
-of those phases. It is run with the USB clock at three offsets from the core
-clock.
+600 / 7 = 85.7 MIPS during a transfer, close to the least it supports. A burst
+of 16 full OUT packets crosses a microframe boundary. The peer checks that
+multiple packets fit in one microframe, that some start at least 75 µs after
+SOF and that no token starts in the last 30 µs. The test runs at three USB
+clock offsets. The UTMI peer models byte transfers, not physical bit stuffing.
 
 ``test_slots`` runs at both speeds. The peer refuses every packet of a transfer
 on one slot, and checks that transfers on the last OUT and IN slots still get
-their turn. It also checks that the host waits for the recovery period, which
-its build shortens to 1 ms, between the reset and the first transaction.
+their turn. It checks the reset recovery period (shortened to 1 ms in this
+build). At high speed, the peer also refuses the first packet on the last OUT
+slot. It checks that both slots wait until the next microframe to retry and
+that other transfers can complete in a microframe with a NAK. At full speed
+it checks at most one transaction per tick and none in the last tick of a frame.
 
 During the second bus reset the high-speed peers give a K of 1 us before their
 chirp, which the host must ignore.

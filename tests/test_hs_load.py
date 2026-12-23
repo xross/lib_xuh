@@ -1,4 +1,5 @@
 import re
+from collections import Counter
 from pathlib import Path
 
 import Pyxsim
@@ -10,8 +11,9 @@ from support.usb_fs_device import DATA1
 from support.usb_hs_device import HighSpeedDevice
 from support.usb_packets import DATA0
 
-LENGTHS = [int(n) for n in re.search(r"#define LOAD_LENGTHS (.*)",
-           (Path(__file__).parent / "test_hs_load/src/lengths.h").read_text()).group(1).split(",")]
+HEADER = (Path(__file__).parent / "test_hs_load/src/lengths.h").read_text()
+BURST = int(re.search(r"#define LOAD_BURST (\d+)", HEADER).group(1))
+LENGTHS = [int(n) for n in re.search(r"#define LOAD_LENGTHS (.*)", HEADER).group(1).split(",")]
 
 
 def pattern(packet, length):
@@ -19,9 +21,24 @@ def pattern(packet, length):
     return bytes((packet * 16 + i * 7 + (i >> 8)) & 0xff for i in range(length))
 
 
-SCRIPT = [(kind, endpoint, (DATA1 if packet & 1 else DATA0, pattern(packet, length)))
-          for kind, endpoint in (("out", 2), ("in", 4))
-          for packet, length in enumerate(LENGTHS)]
+SCRIPT = [("out", 2, (DATA1 if packet & 1 else DATA0, b"\xff" * 512)) for packet in range(BURST)]
+SCRIPT += [(kind, endpoint, (DATA1 if packet & 1 else DATA0, pattern(packet, length)))
+           for kind, endpoint in (("out", 2), ("in", 4))
+           for packet, length in enumerate(LENGTHS)]
+
+
+class LoadDevice(HighSpeedDevice):
+    def check_timing(self):
+        super().check_timing()
+        # Check actual token times at UTMI, not the host's scheduling decisions.
+        burst = self.tokens[:BURST]
+        counts = Counter(frame for frame, _ in burst)
+        assert len(counts) > 1, "Burst did not cross a microframe boundary"
+        assert max(counts.values()) >= 2, f"No back-to-back full packets: {counts}"
+        assert max(offset for _, offset in burst) >= 75_000, "Burst did not exercise late starts"
+        # Leave room for a full packet and timeout even at the end of the burst.
+        for frame, offset in self.tokens:
+            assert offset <= 95_000, f"Late token in microframe {frame}: SOF + {offset:.0f} ns"
 
 
 @pytest.mark.parametrize("offset_ns", [0, 5.6, 11.1], ids=lambda offset_ns: f"clock+{offset_ns}ns")
@@ -31,7 +48,7 @@ def test_hs_load(build_dir, capfd, offset_ns):
     xe = build_dir / "bin/test_hs_load.xe"
     Pyxsim.build(xe, build_dir=build_dir)
     clock = UsbClock(offset_ns)
-    device = HighSpeedDevice(clock, address=5, script=SCRIPT)
+    device = LoadDevice(clock, address=5, script=SCRIPT)
     tester = ComparisonTester([
         "XUH waiting for device...",
         "FULL speed dev detected!",

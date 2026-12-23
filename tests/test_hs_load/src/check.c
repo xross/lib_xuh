@@ -43,6 +43,14 @@ void check_hs_load(chanend c_out[2], chanend c_in[2])
     if (XUH_SetEndpointAddress(in, 0x84) || XUH_SetEndpointAddress(out, 0x02)) fail("bind", 0, 0);
     XUH_SetDeviceAddress(5);
 
+    /* Queue the next full packet as soon as each ACK arrives. Preparing the
+     * pattern between transfers would measure the client instead of the bus. */
+    memset(data, 0xff, PACKET_BYTES);
+    for (unsigned p = 0; p < LOAD_BURST; p++) {
+        int result = XUH_OutTransfer(out, data, PACKET_BYTES);
+        if (result != 0) fail("burst OUT result", p, result);
+    }
+
     for (unsigned p = 0; p < PACKETS; p++) {
         for (unsigned i = 0; i < lengths[p]; i++) data[i] = expected(p, i);
         int result = XUH_OutTransfer(out, data, lengths[p]);

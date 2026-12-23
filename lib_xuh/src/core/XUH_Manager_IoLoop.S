@@ -4,18 +4,10 @@
  * and the times in the XUH_HS_ and XUH_FS_ definitions below. Everything else
  * is common to both.
  *
- * Time is divided into 125 us ticks: a high-speed microframe, or one eighth of
- * a full-speed frame. At high speed each tick starts with a SOF and can carry
- * one transaction. At full speed a SOF starts tick 0, ticks 0-6 can each carry
- * one transaction, and tick 7 is left idle so that no transaction runs into
- * the next SOF. Each tick is scheduled from the time of the one before.
- *
- * The channel slots are served round robin, so an endpoint that keeps
- * answering NAK does not hold up the others. The device's answer completes the
- * transfer, except that it stays pending, to be tried again in a later tick,
- * after a NAK, a data packet with a bad CRC16 (not acknowledged, so the device
- * sends it again) or a repeated data packet (acknowledged and dropped; not
- * checked for endpoint 0).
+ * Each 125 us tick starts at an absolute deadline. After SOF, reset recovery
+ * and the full-speed end-of-frame guard, XUH_Schedule selects a transaction.
+ * XUH_HostScheduler.inc owns slot selection, retries and client notification.
+ * The packet paths below return to it only after the USB handshake or timeout.
  *
  * Endpoint structure (words), shared with XUH_Manager.xc, XUH_EpFunc.S and
  * XUH_EpFun.c:
@@ -28,11 +20,6 @@
  *   6 OUT: negative number of whole words
  *   7 OUT: tail bytes << 5
  *   8 endpoint number
- *
- * Completion is reported to the client over the channel. OUT and SETUP send
- * one word: 0, or a negative XUH transfer error code. IN sends two: the whole
- * words received and the bits after them, both including the CRC16, or an error
- * code and 0.
  *
  * At high speed a byte takes 16.7 ns, so the paths from the device's PID to its
  * first word, round the word loops and from the end of a data packet to the ACK
@@ -89,10 +76,6 @@
 #define XUH_RESET_RECOVERY_TICKS        160     /* 20 ms */
 #endif
 
-/* Slots scanned: OUT 0-3 are channel array words 0-3, IN 0-3 are words 16-19 */
-#define SCAN_SLOTS                      8
-#define SCAN_IN_BASE                    16
-
 /* The crc instructions shift data in behind the CRC, so the USB CRC16 (initial
  * value 0xffff) is computed from an equivalent initial value and followed by
  * 32 zero bits. A received packet with its CRC included then leaves
@@ -120,6 +103,7 @@
 #define SP_SCAN                         12      /* Position the next scan starts from */
 #define SP_RECOVER                      13      /* Ticks of reset recovery left */
 #define SP_CHANS                        14      /* Channel array */
+#define SP_DEFERRED                     15      /* Slots to retry on the next tick */
 
 .globl XUH_IoLoop.nstackwords
 .globl XUH_IoLoop.maxthreads
@@ -241,39 +225,21 @@ XUH_SofGap:
 
 XUH_CheckRecovery:
     ldw         r6, sp[SP_RECOVER]
-    bf          r6, XUH_Scan
+    bf          r6, XUH_Schedule
     sub         r6, r6, 1
     stw         r6, sp[SP_RECOVER]
 XUH_Idle:
     waiteu
 
-/* Serve the first ready slot at or after SP_SCAN */
-XUH_Scan:
-    ldw         r5, sp[SP_CHANS]
-    ldw         r6, sp[SP_SCAN]         // r6: scan position
-    ldc         r7, SCAN_SLOTS          // r7: positions left
-XUH_ScanNext:
-    mov         r8, r6                  // r8: channel array index
-    ldc         r9, SCAN_IN_BASE - 4
-    shr         r11, r6, 2              // 1 for an IN slot
-    bf          r11, XUH_ScanIndexed
-    add         r8, r6, r9
-XUH_ScanIndexed:
-    ldw         r4, r5[r8]
-    add         r6, r6, 1
-    zext        r6, 3
-    bt          r4, XUH_ScanFound
-    sub         r7, r7, 1
-    bt          r7, XUH_ScanNext
-    waiteu                              // Nothing ready
-XUH_ScanFound:
-    stw         r6, sp[SP_SCAN]         // Next scan starts after this slot
+/* The scheduler and packet paths share this stack frame and register set. */
+#include "XUH_HostScheduler.inc"
+
+/* r4: endpoint structure, r6: 0 for IN, 1 for OUT or SETUP. */
+XUH_StartTransaction:
     setsr       XS1_SR_FAST_SET(0, 1)   // Resume at once from the ports
     ldw         r5, dp[flag1_port]
     ldap        r11, XUH_RxPid
     setv        res[r0], r11
-    ldc         r6, SCAN_IN_BASE
-    lsu         r6, r8, r6
     bf          r6, XUH_In
 
 /* ------------------------------------------------------------------------ */
@@ -586,7 +552,7 @@ XUH_Receive:
     gettime     r11
     ldw         r7, sp[SP_RESPONSE_TIMEOUT]
     add         r11, r11, r7
-    setd        res[r2], r11            // Its event is still enabled from the tick
+    setd        res[r2], r11            // The scheduler leaves the timer event enabled
     eeu         res[r0]
     waiteu
 .align 32
@@ -648,7 +614,7 @@ XUH_InCrc1:
     crc32       r3, r10, r8
     ldc         r10, CRC_RESIDUE
     eq          r3, r3, r10
-    bf          r3, XUH_Done            // Bad CRC: no handshake, still pending
+    bf          r3, XUH_Pending         // Bad CRC: no handshake
 
 XUH_InGood:                             // r9: words, r11: bits after them
     ldw         r10, r4[4]              // Expected PID
@@ -660,22 +626,7 @@ XUH_InAccept:
     ldc         r10, DATA_PID_TOGGLE
     xor         r10, r7, r10
     stw         r10, r4[4]
-XUH_InComplete:
-    ldw         r3, r4[0]
-    ldc         r10, 0
-    stw         r10, r3[0]              // Clear ready
-    ldw         r3, r4[1]
-    out         res[r3], r9
-    out         res[r3], r11
-XUH_Done:
-    clrsr       XS1_SR_FAST_SET(0, 1)
-    ldw         r11, sp[SP_NEXT_TIME]
-    setd        res[r2], r11
-XUH_WaitForTick:
-    ldap        r11, XUH_Tick
-    setv        res[r2], r11
-    eeu         res[r2]
-    waiteu
+    bu          XUH_InComplete
 
 XUH_InOtherPid:                         // Not the expected PID: is it the other one?
     ldw         r10, r4[4]
@@ -687,7 +638,7 @@ XUH_InOtherPid:                         // Not the expected PID: is it the other
     bf          r10, XUH_InAccept       // Control endpoint: no toggle check
     ldc         r10, USB_PIDn_ACK       // Repeated: acknowledged and dropped
     outpw       res[r1], r10, 8
-    bu          XUH_Done
+    bu          XUH_Pending
 
 /* The packet ended on a word boundary. r10 is its last word, if the RxActive
  * event was taken before that word's event, or else a copy of the last word
@@ -704,7 +655,7 @@ XUH_InWordUnread:
     crc32       r3, r11, r8
     ldc         r6, CRC_RESIDUE
     eq          r3, r3, r6
-    bf          r3, XUH_Done            // Bad CRC
+    bf          r3, XUH_Pending         // Bad CRC
     add         r9, r9, 1
     ldw         r6, r4[5]
     sub         r6, r6, 4
@@ -714,7 +665,7 @@ XUH_InWordUnread:
 XUH_InNoWords:                          // A handshake, unless its one word is unread
     ldc         r6, USB_PIDn_NAK
     eq          r6, r6, r7
-    bt          r6, XUH_Done            // Still pending
+    bt          r6, XUH_Pending
     ldc         r6, USB_PIDn_DATA0
     eq          r6, r6, r7
     bt          r6, XUH_InWordUnread
@@ -756,7 +707,7 @@ XUH_OutEnd:
     bt          r6, XUH_OutComplete     // r9 is 0
     ldc         r6, USB_PIDn_NAK
     eq          r6, r6, r7
-    bt          r6, XUH_Done            // Still pending
+    bt          r6, XUH_Pending
     ldc         r6, USB_PIDn_NYET       // Accepted; the next OUT may be NAKed
     eq          r6, r6, r7
     bt          r6, XUH_OutComplete
@@ -775,13 +726,7 @@ XUH_OutTimeout:
     setc        res[r0], XS1_SETC_RUN_CLRBUF
     ldc         r9, 0
     sub         r9, r9, -XFER_TIMEOUT
-XUH_OutComplete:                        // r9: result for the client
-    ldw         r11, r4[0]
-    ldc         r10, 0
-    stw         r10, r11[0]             // Clear ready
-    ldw         r11, r4[1]
-    out         res[r11], r9
-    bu          XUH_Done
+    bu          XUH_OutComplete
 
 .size XUH_IoLoop, .-XUH_IoLoop
 .cc_bottom XUH_IoLoop.func
