@@ -1,8 +1,8 @@
 /* Round-robin host scheduler, included in XUH_IoLoop.
  *
  * At high speed, keep serving ready slots while another transaction fits.
- * At full speed, serve at most one slot per eligible tick. Completion releases
- * the slot before notifying the client, so it can submit another packet.
+ * At full speed, serve at most one slot per eligible tick. Completion posts
+ * the result in the slot. Only a blocking client needs a channel notification.
  * ISO uses the same deferred bitmap to limit service to one packet per slot
  * in each eligible microframe, even when the client immediately re-arms it.
  *
@@ -30,21 +30,20 @@ XUH_Pending:
     stw         r3, sp[SP_DEFERRED]
     bu          XUH_EndTurn
 
-/* IN: r9 whole words and r11 trailing bits (including CRC16), or error and 0. */
-XUH_InComplete:
-    ldw         r3, r4[0]
-    ldc         r10, 0
-    stw         r10, r3[0]              // Clear ready
-    ldw         r3, r4[1]
-    out         res[r3], r9
-    out         res[r3], r11
-    bu          XUH_EndTurn
-
-/* OUT or SETUP: r9 is 0 or a negative transfer error. */
+/* r9: payload bytes for IN, 0 for OUT or SETUP, or a negative error. */
 XUH_OutComplete:
+XUH_Complete:
+    ldaw        r10, r4[11]             // Client state, result, service tick
+    stw         r9, r10[1]
+    ldw         r3, dp[sofCounter]
+    sub         r3, r3, 1
+    stw         r3, r10[2]
+    ldw         r3, r10[0]
     ldw         r11, r4[0]
     ldc         r10, 0
-    stw         r10, r11[0]             // Clear ready
+    stw         r10, r11[0]             // Publish result and release the buffer
+    eq          r3, r3, XUH_SLOT_BLOCKING
+    bf          r3, XUH_EndTurn         // No further slot access for async
     ldw         r11, r4[1]
     out         res[r11], r9
 

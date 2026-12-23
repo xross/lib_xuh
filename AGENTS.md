@@ -21,8 +21,8 @@ documentation where appropriate; do not duplicate shared xskills instructions.
 - Targets XCORE.AI (XK-EVK-XU316) with XTC Tools 15.3.1. Build applications
   with `-mno-dual-issue`: the assembly entry points use the single-issue
   calling convention.
-- `XUH_Manager.xc`, `XUH_EpFunc.S`, `XUH_EpFun.c` and the I/O loop share a
-  common endpoint structure (documented in `XUH_Manager_IoLoop.S`).
+- `XUH_Manager.xc`, `XUH_EpFun.c` and the I/O loop share the endpoint
+  structure in `xuh_ep_info.h` (documented in `XUH_Manager_IoLoop.S`).
   Append fields; never insert or reorder them.
 - Tests: see `tests/README.rst`.
 - The XS3 `crc32`/`crc8` instructions shift data in behind the CRC. USB CRC16

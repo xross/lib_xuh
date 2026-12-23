@@ -41,7 +41,7 @@ Features
 
 * Low-level USB host support for XMOS XS2 and XS3 based devices
 * High-speed devices, and full-speed devices on XCORE.AI
-* Endpoint-level USB transfer interface
+* Blocking and non-blocking packet transfers with a service tick per result
 * Multiple control or bulk transactions per high-speed microframe
 * High-speed isochronous IN and OUT, one transaction per service interval
 * Device enumeration, reporting the interfaces and endpoints of the device
@@ -55,8 +55,8 @@ Known issues
 ************
 
 * USB support is experimental. A device that does not answer, or answers with
-  STALL, ends the transfer with an error, but one that keeps answering NAK
-  blocks it indefinitely
+  STALL, ends the transfer with an error. Repeated NAKs can keep a control
+  or bulk transfer pending indefinitely. There is no cancellation API
   (`#8 <https://github.com/xross/lib_xuh/issues/8>`__). Disconnect detection
   and recovery are incomplete
   (`#9 <https://github.com/xross/lib_xuh/issues/9>`__).
