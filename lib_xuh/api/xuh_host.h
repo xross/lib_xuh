@@ -148,6 +148,12 @@ XUH_Status XUH_Host_ControlIn(XUH_Host *host, unsigned requestType, unsigned req
                               unsigned value, unsigned index,
                               uint8_t *buffer, unsigned length, unsigned *received);
 
+/* Control transfer with a host-to-device data stage of `length` bytes from
+ * `buffer`, which needs no particular alignment. */
+XUH_Status XUH_Host_ControlOut(XUH_Host *host, unsigned requestType, unsigned request,
+                               unsigned value, unsigned index,
+                               const uint8_t *buffer, unsigned length);
+
 /* Control transfer with no data stage. */
 XUH_Status XUH_Host_ControlNoData(XUH_Host *host, unsigned requestType, unsigned request,
                                   unsigned value, unsigned index);

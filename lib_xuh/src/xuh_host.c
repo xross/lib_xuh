@@ -120,6 +120,38 @@ XUH_Status XUH_Host_ControlIn(XUH_Host *host, unsigned requestType, unsigned req
     return XUH_OK;
 }
 
+XUH_Status XUH_Host_ControlOut(XUH_Host *host, unsigned requestType, unsigned request,
+                               unsigned value, unsigned index,
+                               const uint8_t *buffer, unsigned length)
+{
+    uint8_t setup[8] XUH_WORD_ALIGNED;
+    /* Sent from here, as the transport needs a word-aligned buffer. Also
+     * receives the status stage. */
+    uint8_t packet[EP0_PACKET_MAX + 8] XUH_WORD_ALIGNED;
+    unsigned sent = 0;
+    int result;
+
+    if (requestType & XUH_DIR_IN) return XUH_ERR_PROTOCOL;
+    compose_setup(setup, requestType, request, value, index, length);
+    result = XUH_SetupTransfer(host->ep0Out, setup);
+    if (result < 0) return XUH_Host_TransferStatus(result);
+
+    /* Data stage: wLength is known, so no zero-length packet follows a
+     * whole number of full packets. */
+    while (sent < length) {
+        unsigned count = length - sent < host->maxPacketSize0 ? length - sent
+                                                              : host->maxPacketSize0;
+        memcpy(packet, buffer + sent, count);
+        result = XUH_OutTransfer(host->ep0Out, packet, count);
+        if (result < 0) return XUH_Host_TransferStatus(result);
+        sent += count;
+    }
+
+    /* Status stage: zero-length IN */
+    result = XUH_InTransfer(host->ep0In, packet);
+    return result < 0 ? XUH_Host_TransferStatus(result) : XUH_OK;
+}
+
 XUH_Status XUH_Host_ControlNoData(XUH_Host *host, unsigned requestType, unsigned request,
                                   unsigned value, unsigned index)
 {
