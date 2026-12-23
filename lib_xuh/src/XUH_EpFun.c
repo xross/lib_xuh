@@ -1,12 +1,18 @@
 #include "xuh.h"
 
 extern unsigned devAddr;
+extern unsigned xuh_deviceSpeed;
 extern void GenerateTokens();
+
+unsigned XUH_GetDeviceSpeed(void)
+{
+    return xuh_deviceSpeed;
+}
 
 /* Set device address in host */
 void XUH_SetDeviceAddress(int address)
 {
-    devAddr = address;
+    devAddr = (unsigned)address;
     GenerateTokens();
 }
 

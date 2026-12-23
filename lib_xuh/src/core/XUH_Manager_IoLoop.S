@@ -1,46 +1,147 @@
-#include <xs1.h>
+/* Host I/O loop, for high-speed and full-speed devices.
+ *
+ * The bus speed (xuh_deviceSpeed) selects when start-of-frame packets are sent
+ * and the times in the XUH_HS_ and XUH_FS_ definitions below. Everything else
+ * is common to both.
+ *
+ * Time is divided into 125 us ticks: a high-speed microframe, or one eighth of
+ * a full-speed frame. At high speed each tick starts with a SOF and can carry
+ * one transaction. At full speed a SOF starts tick 0, ticks 0-6 can each carry
+ * one transaction, and tick 7 is left idle so that no transaction runs into
+ * the next SOF. Each tick is scheduled from the time of the one before.
+ *
+ * The channel slots are served round robin, so an endpoint that keeps
+ * answering NAK does not hold up the others. The device's answer completes the
+ * transfer, except that it stays pending, to be tried again in a later tick,
+ * after a NAK, a data packet with a bad CRC16 (not acknowledged, so the device
+ * sends it again) or a repeated data packet (acknowledged and dropped; not
+ * checked for endpoint 0).
+ *
+ * Endpoint structure (words), shared with XUH_Manager.xc, XUH_EpFunc.S and
+ * XUH_EpFun.c:
+ *   0 address of this slot's ready flag in the channel array
+ *   1 manager channel end
+ *   2 client channel end
+ *   3 token
+ *   4 data PID: next PID to send (OUT), next PID expected (IN)
+ *   5 buffer (IN: start; OUT: end of whole words)
+ *   6 OUT: negative number of whole words
+ *   7 OUT: tail bytes << 5
+ *   8 endpoint number
+ *
+ * Completion is reported to the client over the channel. OUT and SETUP send
+ * one word: 0, or a negative XUH transfer error code. IN sends two: the whole
+ * words received and the bits after them, both including the CRC16, or an error
+ * code and 0.
+ *
+ * At high speed a byte takes 16.7 ns, so the paths from the device's PID to its
+ * first word, round the word loops and from the end of a data packet to the ACK
+ * are the time-critical ones. tests/test_hs_load.py checks them with other
+ * threads busy. */
 
+#include <xs1.h>
 
 #define USB_PIDn_SOF                    0xa5
 #define USB_PIDn_ACK                    0xd2
 #define USB_PIDn_NAK                    0x5a
 #define USB_PIDn_NYET                   0x96
 #define USB_PIDn_STALL                  0x1e
+#define USB_PIDn_DATA0                  0xc3
+#define USB_PIDn_DATA1                  0x4b
+#define DATA_PID_TOGGLE                 0x88    /* DATA0 ^ DATA1 */
 
-#define HS 1
+/* Transfer error codes sent to the client; must match xuh.h */
+#define XFER_TIMEOUT                    (-2)
+#define XFER_STALL                      (-3)
+#define XFER_PROTOCOL                   (-4)
 
-#if HS
-#define XUH_FRAME_TIME                      12500
-#else
-#define XUH_FRAME_TIME                      100000
+/* Times in reference clock ticks (100 MHz) */
+#define XUH_TICK                        12500   /* 125 us */
+
+/* From the end of the host's packet to the PID of the device's answer. A
+ * device answers within 192 bit times at high speed and 6.5 at full speed; the
+ * PHY adds to both. */
+#ifndef XUH_HS_RESPONSE_TIMEOUT_TICKS
+#define XUH_HS_RESPONSE_TIMEOUT_TICKS   500     /* 5 us */
+#endif
+#ifndef XUH_FS_RESPONSE_TIMEOUT_TICKS
+#define XUH_FS_RESPONSE_TIMEOUT_TICKS   2000    /* 20 us */
 #endif
 
-.section        .cp.const4,"aMc",@progbits,4
-.cc_top XUH_FrameTime.data
-.align 4
-XUH_FrameTime:
-.long  XUH_FRAME_TIME
-.cc_bottom XUH_FrameTime.data
-.text
+/* Gap after a SOF before the next packet. At full speed the transmit port
+ * empties well before the PHY has finished the packet. */
+#ifndef XUH_HS_SOF_GAP_TICKS
+#define XUH_HS_SOF_GAP_TICKS            20
+#endif
+#ifndef XUH_FS_SOF_GAP_TICKS
+#define XUH_FS_SOF_GAP_TICKS            300
+#endif
 
-#define XUH_IOLOOP_STACKEXTEND              32
-#define XUH_IOLOOP_STACKFRAME_FRAMETIMER    (XUH_IOLOOP_STACKEXTEND - 8)
+/* Added at full speed to the gap between an OUT or SETUP token and its data
+ * packet, for the same reason. The device times out 16 to 18 bit times after
+ * the token, so this must stay short. */
+#ifndef XUH_FS_TOKEN_DATA_GAP_TICKS
+#define XUH_FS_TOKEN_DATA_GAP_TICKS     80
+#endif
+
+/* Ticks after the bus reset in which only SOFs are sent */
+#ifndef XUH_RESET_RECOVERY_TICKS
+#define XUH_RESET_RECOVERY_TICKS        160     /* 20 ms */
+#endif
+
+/* Slots scanned: OUT 0-3 are channel array words 0-3, IN 0-3 are words 16-19 */
+#define SCAN_SLOTS                      8
+#define SCAN_IN_BASE                    16
+
+/* The crc instructions shift data in behind the CRC, so the USB CRC16 (initial
+ * value 0xffff) is computed from an equivalent initial value and followed by
+ * 32 zero bits. A received packet with its CRC included then leaves
+ * CRC_RESIDUE. */
+#define CRC_POLY                        0xa001
+#define CRC_INIT                        0xf335
+#define CRC_RESIDUE                     0xb001
+
+/* crc = CRC of crc and the word `data`; index = index + 1 */
+#ifdef __XS2A__
+#define CRC32_NEXT(crc, data, poly, index) \
+    crc32       crc, data, poly ; \
+    add         index, index, 1
+#else
+#define CRC32_NEXT(crc, data, poly, index) \
+    crc32_inc   crc, data, poly, index, 1
+#endif
+
+/* Stack frame */
+#define STACKWORDS                      16
+#define SP_NEXT_TIME                    8       /* Of the next tick */
+#define SP_FULL_SPEED                   9
+#define SP_RESPONSE_TIMEOUT             10
+#define SP_SOF_GAP                      11
+#define SP_SCAN                         12      /* Position the next scan starts from */
+#define SP_RECOVER                      13      /* Ticks of reset recovery left */
+#define SP_CHANS                        14      /* Channel array */
 
 .globl XUH_IoLoop.nstackwords
 .globl XUH_IoLoop.maxthreads
 .globl XUH_IoLoop.maxtimers
 .globl XUH_IoLoop.maxchanends
-
-.linkset XUH_IoLoop.nstackwords, XUH_IOLOOP_STACKEXTEND
+.linkset XUH_IoLoop.nstackwords, STACKWORDS
 .linkset XUH_IoLoop.maxchanends, 0
 .linkset XUH_IoLoop.maxtimers, 1
 .linkset XUH_IoLoop.maxthreads, 0
 
+/* Registers while running:
+ *   r0 RXD port, r1 TXD port, r2 timer,
+ *   r4 endpoint structure of the transaction in progress,
+ *   r5 RxActive port during a transaction,
+ *   r3 r6-r11 scratch; see the receive path for its use of them */
+
 .globl XUH_IoLoop
 .cc_top XUH_IoLoop.func, XUH_IoLoop
 .text
+.align 4
 XUH_IoLoop:
-    entsp       XUH_IOLOOP_STACKEXTEND
+    entsp       STACKWORDS
     stw         r4, sp[1]
     stw         r5, sp[2]
     stw         r6, sp[3]
@@ -48,94 +149,165 @@ XUH_IoLoop:
     stw         r8, sp[5]
     stw         r9, sp[6]
     stw         r10, sp[7]
-
+    stw         r0, sp[SP_CHANS]
     clre
-XUH_SetupRxdPortEvent:
-    ldw         r9, dp[p_usb_rxd]
-    ldap        r11, XUH_NextInWord
-    setd        res[r9], r11
 
-XUH_SetupRxAPortEvent:
+    ldw         r11, dp[xuh_deviceSpeed]    // 0: high speed
+    stw         r11, sp[SP_FULL_SPEED]
+    bt          r11, XUH_FullSpeedTimes
+    ldc         r9, XUH_HS_RESPONSE_TIMEOUT_TICKS
+    ldc         r10, XUH_HS_SOF_GAP_TICKS
+    bu          XUH_StoreTimes
+XUH_FullSpeedTimes:
+    ldc         r9, XUH_FS_RESPONSE_TIMEOUT_TICKS
+    ldc         r10, XUH_FS_SOF_GAP_TICKS
+XUH_StoreTimes:
+    stw         r9, sp[SP_RESPONSE_TIMEOUT]
+    stw         r10, sp[SP_SOF_GAP]
+    ldc         r11, 0
+    stw         r11, sp[SP_SCAN]
+    ldc         r11, XUH_RESET_RECOVERY_TICKS
+    stw         r11, sp[SP_RECOVER]
+
+    /* RxActive low, on flag1, ends a received packet */
     ldw         r9, dp[flag1_port]
     setc        res[r9], XS1_SETC_COND_EQ
     setc        res[r9], XS1_SETC_IE_MODE_EVENT
     ldc         r11, 0
-    setd         res[r9], r11
-    ldap        r11, XUH_RxALow
-    setv        res[r9], r11
-    //eeu         res[r9]
+    setd        res[r9], r11
 
-XUH_SetupFrameTimer:
-    getr        r10, XS1_RES_TYPE_TIMER
-    ecallf      r10
-
-    ldap        r11, XUH_DoFrame
-    setv        res[r10], r11
-
-    setc        res[r10], XS1_SETC_COND_NONE
-    in          r11, res[r10]                    // Get current time
-    ldw         r9, cp[XUH_FrameTime]
+    /* One timer for the ticks and, during a transaction, the response */
+    getr        r2, XS1_RES_TYPE_TIMER
+    ecallf      r2
+    gettime     r11
+    ldc         r9, XUH_TICK
     add         r11, r11, r9
-    setd        res[r10], r11
+    stw         r11, sp[SP_NEXT_TIME]
+    setd        res[r2], r11
+    setc        res[r2], XS1_SETC_COND_AFTER
 
-    setc        res[r10], XS1_SETC_COND_AFTER
+    ldw         r0, dp[p_usb_rxd]
+    ldw         r1, dp[p_usb_txd]
+    bu          XUH_WaitForTick
 
-    stw         r10, sp[XUH_IOLOOP_STACKFRAME_FRAMETIMER]
+/* ------------------------------------------------------------------------ */
+XUH_Tick:
+    ldw         r6, sp[SP_NEXT_TIME]    // Schedule from this tick, not from now
+    ldc         r9, XUH_TICK
+    add         r6, r6, r9
+    gettime     r7
+    sub         r11, r6, r7
+    ashr        r11, r11, 32
+    bf          r11, XUH_TickOnTime
+    add         r6, r7, r9              // Over a tick late (stopped by a debugger): do not catch up
+XUH_TickOnTime:
+    stw         r6, sp[SP_NEXT_TIME]
+    setd        res[r2], r6
 
-    eeu         res[r10]
+    ldw         r8, dp[sofCounter]      // r8: ticks: frame number << 3 | tick
+    add         r9, r8, 1
+    stw         r9, dp[sofCounter]
+    ldw         r11, sp[SP_FULL_SPEED]
+    bf          r11, XUH_Sof
+    mov         r6, r8
+    zext        r6, 3
+    bf          r6, XUH_Sof
+    eq          r7, r6, 7
+    bt          r7, XUH_Idle            // End of full-speed frame guard
+    bu          XUH_CheckRecovery
 
-XUH_SetupForLoop:
-    mov         r5, r0              // r5: epChans
+XUH_Sof:
+    shr         r6, r8, 3
+    ldc         r7, 0x7ff
+    and         r6, r6, r7              // Frame number
+    ldaw        r3, dp[crc5Table]
+    ld8u        r3, r3[r6]
+    shl         r3, r3, 16
+    shl         r3, r3, 3               // CRC5 in bits 23:19
+    shl         r6, r6, 8               // Frame number in bits 18:8
+    or          r7, r6, r3
+    ldc         r9, USB_PIDn_SOF
+    or          r7, r7, r9
+    outpw       res[r1], r7, 24
+    syncr       res[r1]
+    gettime     r3
+    ldw         r11, sp[SP_SOF_GAP]
+    add         r3, r3, r11
+XUH_SofGap:
+    gettime     r11
+    sub         r11, r11, r3
+    ashr        r11, r11, 32
+    bt          r11, XUH_SofGap
 
-    ldw         r0, dp[p_usb_rxd]   // r0: RXD
-    ldw         r1, dp[p_usb_txd]   // r1: TXD
-    mov         r2, r10             // r2: timer
-
+XUH_CheckRecovery:
+    ldw         r6, sp[SP_RECOVER]
+    bf          r6, XUH_Scan
+    sub         r6, r6, 1
+    stw         r6, sp[SP_RECOVER]
+XUH_Idle:
     waiteu
 
-XUH_DoFrame:
-    //ldw         r11, dp[p_usb_txd]
-    ldw         r8, dp[sofCounter]
+/* Serve the first ready slot at or after SP_SCAN */
+XUH_Scan:
+    ldw         r5, sp[SP_CHANS]
+    ldw         r6, sp[SP_SCAN]         // r6: scan position
+    ldc         r7, SCAN_SLOTS          // r7: positions left
+XUH_ScanNext:
+    mov         r8, r6                  // r8: channel array index
+    ldc         r9, SCAN_IN_BASE - 4
+    shr         r11, r6, 2              // 1 for an IN slot
+    bf          r11, XUH_ScanIndexed
+    add         r8, r6, r9
+XUH_ScanIndexed:
+    ldw         r4, r5[r8]
+    add         r6, r6, 1
+    zext        r6, 3
+    bt          r4, XUH_ScanFound
+    sub         r7, r7, 1
+    bt          r7, XUH_ScanNext
+    waiteu                              // Nothing ready
+XUH_ScanFound:
+    stw         r6, sp[SP_SCAN]         // Next scan starts after this slot
+    setsr       XS1_SR_FAST_SET(0, 1)   // Resume at once from the ports
+    ldw         r5, dp[flag1_port]
+    ldap        r11, XUH_RxPid
+    setv        res[r0], r11
+    ldc         r6, SCAN_IN_BASE
+    lsu         r6, r8, r6
+    bf          r6, XUH_In
 
-XUH_GenerateSof:
-
-    //eq          r4, r8, 10
-    //bt          r4, SetupTest
-
-#if HS
-    ldc         r7, 0x3ff8              // Note, only update frame-number every 8 microframes.
-#else
-    ldc           r7, 0xffff
-#endif
-    and         r6, r7, r8              // Mask off 11 bits for frame counter
-#if HS
-    shr         r6, r6, 3
-#endif
-    ldaw        r3, dp[crc5Table]       // get CRC5 for framecounter
-    ld8u        r3, r3[r6]
-    shl         r3, r3, 16              // TODO load this shifted
-    shl         r3, r3, 3
-    //shr         r6, r6, 4
-    shl         r6, r6, 8
-
-    ldc         r7, USB_PIDn_SOF        // Or in PID
-    or          r7, r7, r6
-    or          r7, r7, r3              // On in frame number
-
-    outpw       res[r1], r7, 24        // Output SOF
+/* ------------------------------------------------------------------------ */
+/* OUT or SETUP: token and data packet */
+XUH_Out:
+    ldap        r11, XUH_OutTimeout
+    setv        res[r2], r11
+    ldap        r11, XUH_OutEnd
+    setv        res[r5], r11
+    ldc         r9, CRC_POLY
+    ldc         r7, CRC_INIT
+    ldw         r11, r4[3]
+    outpw       res[r1], r11, 24        // Token
     syncr       res[r1]
 
-    add         r8, r8, 1               // Increment frame counter
-    stw         r8, dp[sofCounter]      // Store back SOF counter
+    ldw         r11, sp[SP_FULL_SPEED]
+    bf          r11, XUH_OutLoad
+    gettime     r3
+    ldc         r11, XUH_FS_TOKEN_DATA_GAP_TICKS
+    add         r3, r3, r11
+XUH_OutGap:
+    gettime     r11
+    sub         r11, r11, r3
+    ashr        r11, r11, 32
+    bt          r11, XUH_OutGap
 
-                                        // Check what each ep wants to do..
-XUH_SetupNextFrameTime:
-    in          r11, res[r2]           // Setup timer event for next frame
-    ldw         r9, cp[XUH_FrameTime]
-    add         r11, r11, r9
-    setd        res[r2], r11
+XUH_OutLoad:
+    ldw         r11, r4[4]              // Data PID
+    ldw         r8, r4[5]               // End of whole words
+    ldw         r6, r4[7]               // Tail bytes << 5: halfwords from TxTail0
+    ldw         r3, r4[6]               // Negative word count
+    bf          r3, XUH_SmallOut
 
-    // Timing - ensure we dont try and send a token too close to a SOF
+    /* The rest of the gap between the token and the data */
     nop
     nop
     nop
@@ -144,75 +316,17 @@ XUH_SetupNextFrameTime:
     nop
     nop
     nop
+    nop
+    bu          XUH_TxTailBranch
 
-XUH_CheckEPs:
-    // Go through ep table and see if any want service
-    // TODO can we think of a better scheme than this?
-    ldw        r4, r5[0]
-    bt         r4, EpReady_out
-    ldw        r4, r5[1]
-    bt         r4, EpReady_out
-    ldw        r4, r5[2]
-    bt         r4, EpReady_out
-    ldc        r7, 16
-    ldw        r4, r5[r7]
-    bt         r4, EpReady_In
-
-    ldc        r7, 17
-    ldw        r4, r5[r7]
-    bt         r4, EpReady_In
-
-    ldc        r7, 18
-    ldw        r4, r5[r7]
-    bt         r4, EpReady_In
-
-     ldc        r7, 19
-    ldw        r4, r5[r7]
-    bt         r4, EpReady_In
-
-XUH_WaitForNextFrame:
-    waiteu
-
-
+/* bru jumps relative to the next instruction, so it must end where the aligned
+ * TxTail0 starts */
 .align 64
-.skip 14
-EpReady_out:
-    // EP is ready,
-    ldc     r9, 0xa001              // CRC poly
-    ldc     r7, 0xf335              // TX CRC init
+.skip 62
+XUH_TxTailBranch:
+    .xtabranch TxTail0, TxTail1, TxTail2, TxTail3
+    bru         r6
 
-EpReady_LoadToken:
-    ldw     r11, r4[3]
-
-EpReady_OutputToken:
-    outpw   res[r1], r11, 24
-    syncr   res[r1]
-
-EpReady_LoadPid:
-    ldw     r11, r4[4]
-
-    ldw     r8, r4[5]               // Load buffer
-    ldw     r6, r4[7]               // Load tail length (bytes)
-
-    ldw     r3,  r4[6]               // Load buffer index (negative)
-    bf      r3, XUH_SmallOutTransfer
-
-    // TOKEN to DATA packet time
-    nop
-    nop
-    nop
-    nop
-    nop
-    nop
-    nop
-    nop
-    nop
-    nop
-
-    bru     r6
-
-.align 64
-.skip 0
 #define TXD r1
 TxTail0:
     ldw         r6, r8[r3]                      // Load first data word
@@ -235,7 +349,7 @@ TxLoop0End:                                     // Word aligned data (just outpu
 
 XUD_IN_TxCrc_Tail0:
     outpw        res[TXD], r7, 16               // Output CRC
-    bu           DoneTail
+    bu           XUH_OutSent
 
 .align 64
 .skip 0
@@ -269,7 +383,7 @@ TxLoop1End:
 
 XUD_IN_TxCrc_Tail1:
     outpw        res[TXD], r7, 16
-    bu           DoneTail
+    bu           XUH_OutSent
 
 .scheduling off
 .align 64
@@ -299,7 +413,7 @@ TxLoop2End:
 
 XUD_IN_TxCrc_Tail2:
     outpw       res[TXD], r7, 16
-    bu          DoneTail
+    bu          XUH_OutSent
 
 .align 64
 .skip 0
@@ -327,43 +441,10 @@ TxLoop3End:
     not          r7, r7
 XUD_IN_TxCrc_Tail3:
     outpw        res[TXD], r7, 16
+    bu          XUH_OutSent
 
-DoneTail:
-
-    inpw    r11, res[r0], 8         // TODO: Timeout
-                                    // TODO: Check for valid ACK (could be STALL or NAK or NYET)
-
-    shr     r11, r11, 24
-    ldc     r9, USB_PIDn_STALL      // Trap on STALL: it is not handled
-    eq      r9, r9, r11
-    ecallt  r9
-    ldc     r9, USB_PIDn_NAK        // TODO rather than checking for not NACK, check for PID expected?
-    eq      r9, r9, r11
-    bt      r9, XUH_OutNak
-
-    //ldc     r9, USB_PIDn_NYET
-    //eq      r9, r9, r11
-    //bt      r9, XUH_OutNak
-
-    //ldc     r11, 0                // TODO CURRENTLY clearing EP0?
-    //stw     r9, r5[0]               // Clear ready
-    ldw     r11, r4[0]              // note, potentially wasted 1 inst here?
-    stw     r9, r11[0]
-    ldw     r11, r4[1]              // load chanend
-    out     res[r11], r11
-
-XUH_OutNak:
-    //bu XUH_SetupNextFrameTime
-    waiteu
-
-
-.align 32
-.skip 8
-XUH_SmallOutTransfer:
-SmallTxPacket:
-    ldw          r8, r8[r3]                        // Load first data word
-
-    // TOKEN to DATA packet time
+XUH_SmallOut:                           // Less than one word
+    ldw         r8, r8[r3]
     nop
     nop
     nop
@@ -373,10 +454,13 @@ SmallTxPacket:
     nop
     nop
     nop
-    nop
+    bu          XUH_TxTailSmallBranch
 
+.align 64
+.skip 62
+XUH_TxTailSmallBranch:
     .xtabranch TxTail0s, TxTail1s, TxTail2s, TxTail3s
-    bru         r6                              // branch taillength
+    bru         r6
 
 //--------------------------------------------------------------------------
 .align 64
@@ -392,7 +476,7 @@ XUD_IN_TxPid_TailS0:
 
 XUD_IN_TxCrc_TailS0:
     outpw      res[TXD], r8, 16                 // r5: 0
-    bu         DoneTail
+    bu         XUH_OutSent
 
 .align 64
 .skip 0
@@ -411,7 +495,7 @@ XUD_IN_TxPid_TailS1:
     ///outpw       res[TXD], r6, 16
 XUD_IN_TxCrc_TailS1:
     outpw       res[TXD], r7, 16
-    bu           DoneTail
+    bu           XUH_OutSent
 
 .align 64
 .skip 0
@@ -439,7 +523,7 @@ XUD_IN_TxPid_TailS2:
 
 XUD_IN_TxCrc_TailS2:
     outpw      res[TXD], r6, 8
-    bu           DoneTail
+    bu           XUH_OutSent
 
 .align 64
 .skip 0
@@ -458,108 +542,246 @@ XUD_IN_TxPid_TailS3:
 
 XUD_IN_TxCrc_TailS3:
   outpw        res[TXD], r7, 16
-  bu           DoneTail
+  bu           XUH_OutSent
 
-////////////////////
+XUH_OutSent:
+    ldap        r11, XUH_OutWord
+    mov         r10, r11
+    ldc         r9, 0
+    bu          XUH_Receive
 
-EpReady_In:
-    ldw     r11, r4[3]              // Load token
-    ldw     r6, r4[5]               // Load buffer
+/* ------------------------------------------------------------------------ */
+/* IN: token */
+XUH_In:
+    ldap        r11, XUH_InTimeout
+    setv        res[r2], r11
+    ldap        r11, XUH_InEnd
+    setv        res[r5], r11
+    ldap        r11, XUH_InWord
+    mov         r10, r11
+    ldc         r9, 0
+    ldw         r6, r4[5]
+    sub         r6, r6, 4               // XUH_InWord stores after counting
+    ldc         r3, CRC_INIT
+    ldc         r8, CRC_POLY
+    ldw         r11, r4[3]
+    outpw       res[r1], r11, 24        // Token
 
-EpReady_In_OutputToken:
-    outpw   res[r1], r11, 24
-    syncr   res[r1]
-
-    inpw    r9, res[r0], 8        // TODO: Timeout
-
-    shr     r9, r9, 24
-    ldc     r8, USB_PIDn_STALL   // Trap on STALL: it is not handled
-    eq      r8, r9, r8
-    ecallt  r8
-    ldc     r8, USB_PIDn_NAK     // TODO rather than checking for not NACK, check for PID expected?
-    eq     r9, r9, r8
-    bf      r9, GotData
-
+/* ------------------------------------------------------------------------ */
+/* Receive the device's answer: a data packet or a handshake. The PID is kept
+ * until RxActive falls, as that leaves time for a high-speed device's first
+ * word. All of it is done in event handlers, as in lib_xud, so an event can be
+ * taken only at waiteu: never between storing a word and counting it.
+ *
+ * On entry the host's packet has been output, and
+ *   r9  0
+ *   r10 handler for each word after the PID
+ * and the handlers have been set for the timer (no answer), RXD (XUH_RxPid) and
+ * RxActive low. An IN has r3 CRC, r6 buffer - 4 and r8 CRC polynomial.
+ * On RxActive low, r7 is the PID and r9 the number of words received. */
+XUH_Receive:
+    ldc         r11, 8
+    syncr       res[r1]
+    setpsc      res[r0], r11            // The PID alone, then words
+    gettime     r11
+    ldw         r7, sp[SP_RESPONSE_TIMEOUT]
+    add         r11, r11, r7
+    setd        res[r2], r11            // Its event is still enabled from the tick
+    eeu         res[r0]
     waiteu
-////////////////////////
-
 .align 32
+XUH_RxPid:
+    in          r7, res[r0]
+    mov         r11, r10
+    setv        res[r0], r11
+    edu         res[r2]
+    eeu         res[r5]                 // Now that RxActive is high
+    waiteu
+.align 32
+XUH_InWord:
+    in          r10, res[r0]
+    CRC32_NEXT(r3, r10, r8, r9)
+    stw         r10, r6[r9]
+    waiteu
+
+/* An answer to an OUT has no words. Count any, and discard them. */
+XUH_OutWord:
+    in          r10, res[r0]
+    add         r9, r9, 1
+    waiteu
+
+/* ------------------------------------------------------------------------ */
+/* End of the answer to an IN. As above, bru must end where XUH_InTail0 starts. */
+.align 16
 .skip 4
-GotData:
-                                    // r9 is 0 from bf above
-    ldw     r11, dp[flag1_port]     // enable events on RXA
-    eeu     res[r11]
-    setsr   1                       // Enable thread events
-
-XUH_NextInWord:                     // Rx loop
-    in      r10, res[r0]
-    stw     r10, r6[r9]
-    add     r9, r9, 1
-                                    // TODO: CRC
-    bu      XUH_NextInWord
-
-XUH_RxALow:                         // Framing signal low
-    clre                            // TODO deal with tail!
-    in      r11, res[r11]
-    endin   r8, res[r0]
-    in      r11, res[r0]
-
-    bru     r8
-
+XUH_InEnd:
+    clre
+    in          r11, res[r5]            // Clear the port's event
+    endin       r11, res[r0]            // r11: bits left in the port
+    in          r10, res[r0]            // Exactly one input follows endin
+    shr         r7, r7, 24
+    bru         r11
 .align 16
-OutTail0:
-    // Final complete word: two payload bytes followed by two CRC bytes.
-    ldaw    r6, r6[r9]
-    ldc     r10, 0
-    st16    r11, r6[r10]
-    add     r9, r9, 1
-    bu      OutTailDone
-
+XUH_InTail0:
+    bt          r9, XUH_InWordEnd
+    bu          XUH_InNoWords
 .align 16
-OutTail1:
-    // One trailing byte is CRC only; do not write beyond the payload buffer.
-    bu      OutTailDone
-
+XUH_InTail1:                            // One byte: CRC only, so not stored
+    shr         r10, r10, 24
+    bu          XUH_InCrc1
 .align 16
-OutTail2:
-    // Two trailing bytes are CRC only (including every 512-byte sector).
-    bu      OutTailDone
-
+XUH_InTail2:                            // Two bytes: CRC only, so not stored
+    shr         r10, r10, 16
+    bu          XUH_InCrc2
 .align 16
-OutTail3:
-    shr     r11, r11, 8
-    shl     r10, r9, 2
-    st8     r11, r6[r10]             // One payload byte; remaining bytes are CRC
+XUH_InTail3:                            // Three bytes: one of payload
+    shr         r10, r10, 8
+    ldaw        r6, r6[r9]
+    ldc         r5, 4
+    st8         r10, r6[r5]
+    crc8        r3, r10, r10, r8
+XUH_InCrc2:
+    crc8        r3, r10, r10, r8
+XUH_InCrc1:
+    crc8        r3, r10, r10, r8
+    ldc         r10, 0
+    crc32       r3, r10, r8
+    ldc         r10, CRC_RESIDUE
+    eq          r3, r3, r10
+    bf          r3, XUH_Done            // Bad CRC: no handshake, still pending
 
-OutTailDone:
-    ldc     r11, USB_PIDn_ACK        // TODO check CRC
-    nop
-    nop
-    nop
-    outpw   res[r1], r11, 8          // Output ACK:
+XUH_InGood:                             // r9: words, r11: bits after them
+    ldw         r10, r4[4]              // Expected PID
+    eq          r10, r10, r7
+    bf          r10, XUH_InOtherPid
+XUH_InAccept:
+    ldc         r10, USB_PIDn_ACK
+    outpw       res[r1], r10, 8
+    ldc         r10, DATA_PID_TOGGLE
+    xor         r10, r7, r10
+    stw         r10, r4[4]
+XUH_InComplete:
+    ldw         r3, r4[0]
+    ldc         r10, 0
+    stw         r10, r3[0]              // Clear ready
+    ldw         r3, r4[1]
+    out         res[r3], r9
+    out         res[r3], r11
+XUH_Done:
+    clrsr       XS1_SR_FAST_SET(0, 1)
+    ldw         r11, sp[SP_NEXT_TIME]
+    setd        res[r2], r11
+XUH_WaitForTick:
+    ldap        r11, XUH_Tick
+    setv        res[r2], r11
+    eeu         res[r2]
+    waiteu
 
-    ldc     r10, 0                  // TODO in from RXA to get this 0?
-    ldw     r11, r4[0]              // Clear the ready flag of the slot served
-    stw     r10, r11[0]
+XUH_InOtherPid:                         // Not the expected PID: is it the other one?
+    ldw         r10, r4[4]
+    ldc         r3, DATA_PID_TOGGLE
+    xor         r10, r10, r3
+    eq          r10, r10, r7
+    bf          r10, XUH_InProtocol
+    ldw         r10, r4[8]
+    bf          r10, XUH_InAccept       // Control endpoint: no toggle check
+    ldc         r10, USB_PIDn_ACK       // Repeated: acknowledged and dropped
+    outpw       res[r1], r10, 8
+    bu          XUH_Done
 
-    ldw     r11, r4[1]              // Load EP chanend
-    out     res[r11], r9            // Output length (words)
-    out     res[r11], r8            // Outout tail length (bits)
-    eeu     res[r2]                 // Re-enable events on timer
-    waiteu                          // Back to SOF generation
+/* The packet ended on a word boundary. r10 is its last word, if the RxActive
+ * event was taken before that word's event, or else a copy of the last word
+ * XUH_InWord read: the CRC tells which. The order of two ready events is not
+ * documented. */
+XUH_InWordEnd:
+    mov         r5, r3
+    crc32       r5, r11, r8             // r11 is 0
+    ldc         r6, CRC_RESIDUE
+    eq          r5, r5, r6
+    bt          r5, XUH_InGood          // CRC complete: r10 is a copy
+XUH_InWordUnread:
+    crc32       r3, r10, r8
+    crc32       r3, r11, r8
+    ldc         r6, CRC_RESIDUE
+    eq          r3, r3, r6
+    bf          r3, XUH_Done            // Bad CRC
+    add         r9, r9, 1
+    ldw         r6, r4[5]
+    sub         r6, r6, 4
+    stw         r10, r6[r9]
+    bu          XUH_InGood
 
-XUH_IoLoop_Exit:
-    bu      -1
-    ldw        r4, sp[1]            // Reg restore
-    ldw        r5, sp[2]
-    ldw        r6, sp[3]
-    ldw        r7, sp[4]
-    ldw        r8, sp[5]
-    ldw        r9, sp[6]
-    ldw        r10, sp[7]
+XUH_InNoWords:                          // A handshake, unless its one word is unread
+    ldc         r6, USB_PIDn_NAK
+    eq          r6, r6, r7
+    bt          r6, XUH_Done            // Still pending
+    ldc         r6, USB_PIDn_DATA0
+    eq          r6, r6, r7
+    bt          r6, XUH_InWordUnread
+    ldc         r6, USB_PIDn_DATA1
+    eq          r6, r6, r7
+    bt          r6, XUH_InWordUnread
+    ldc         r6, USB_PIDn_STALL
+    eq          r6, r6, r7
+    ldc         r9, 0
+    bf          r6, XUH_InProtocol
+    sub         r9, r9, -XFER_STALL
+    bu          XUH_InComplete
+XUH_InProtocol:
+    ldc         r9, 0
+    sub         r9, r9, -XFER_PROTOCOL
+    ldc         r11, 0
+    bu          XUH_InComplete
 
-    //TODO FREE TIMERS
+XUH_InTimeout:
+    clre
+    setc        res[r0], XS1_SETC_RUN_CLRBUF
+    ldc         r9, 0
+    sub         r9, r9, -XFER_TIMEOUT
+    ldc         r11, 0
+    bu          XUH_InComplete
 
-    retsp    XUH_IOLOOP_STACKEXTEND
+/* ------------------------------------------------------------------------ */
+/* End of the answer to an OUT or SETUP */
+XUH_OutEnd:
+    clre
+    in          r11, res[r5]
+    endin       r11, res[r0]
+    in          r10, res[r0]
+    shr         r7, r7, 24
+    or          r9, r9, r11
+    bt          r9, XUH_OutProtocol     // Longer than a handshake
+    ldc         r6, USB_PIDn_ACK
+    eq          r6, r6, r7
+    bt          r6, XUH_OutComplete     // r9 is 0
+    ldc         r6, USB_PIDn_NAK
+    eq          r6, r6, r7
+    bt          r6, XUH_Done            // Still pending
+    ldc         r6, USB_PIDn_NYET       // Accepted; the next OUT may be NAKed
+    eq          r6, r6, r7
+    bt          r6, XUH_OutComplete
+    ldc         r6, USB_PIDn_STALL
+    eq          r6, r6, r7
+    bf          r6, XUH_OutProtocol
+    sub         r9, r9, -XFER_STALL
+    bu          XUH_OutComplete
+XUH_OutProtocol:
+    ldc         r9, 0
+    sub         r9, r9, -XFER_PROTOCOL
+    bu          XUH_OutComplete
 
+XUH_OutTimeout:
+    clre
+    setc        res[r0], XS1_SETC_RUN_CLRBUF
+    ldc         r9, 0
+    sub         r9, r9, -XFER_TIMEOUT
+XUH_OutComplete:                        // r9: result for the client
+    ldw         r11, r4[0]
+    ldc         r10, 0
+    stw         r10, r11[0]             // Clear ready
+    ldw         r11, r4[1]
+    out         res[r11], r9
+    bu          XUH_Done
+
+.size XUH_IoLoop, .-XUH_IoLoop
 .cc_bottom XUH_IoLoop.func

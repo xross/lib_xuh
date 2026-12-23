@@ -29,8 +29,8 @@ typedef enum {
     XUH_ERR_NO_RESOURCE,  /* No free channel slot, or a buffer limit exceeded */
     XUH_ERR_UNSUPPORTED,  /* Valid, but not something this library handles */
     XUH_ERR_IO,           /* A transfer or command failed */
-    XUH_ERR_TIMEOUT,      /* Reserved */
-    XUH_ERR_STALL,        /* Reserved */
+    XUH_ERR_TIMEOUT,      /* No response from the device */
+    XUH_ERR_STALL,        /* The device answered STALL */
     XUH_ERR_DISCONNECTED  /* Reserved */
 } XUH_Status;
 
@@ -72,6 +72,7 @@ typedef struct {
      * endpoint descriptors beyond the configured limits are not recorded. */
     uint8_t interfaceCount;
     XUH_InterfaceInfo interfaces[XUH_MAX_INTERFACES];
+    uint8_t speed;          /* XUH_SPEED_HIGH or XUH_SPEED_FULL */
 } XUH_Device;
 
 /* What the library is doing on the bus, as reported to the application's
@@ -150,6 +151,10 @@ XUH_Status XUH_Host_ControlIn(XUH_Host *host, unsigned requestType, unsigned req
 /* Control transfer with no data stage. */
 XUH_Status XUH_Host_ControlNoData(XUH_Host *host, unsigned requestType, unsigned request,
                                   unsigned value, unsigned index);
+
+/* The XUH_Status for a result of XUH_InTransfer(), XUH_OutTransfer() or
+ * XUH_SetupTransfer(): XUH_OK for a non-negative result. For class drivers. */
+XUH_Status XUH_Host_TransferStatus(int result);
 
 #endif /* __XC__ */
 #endif

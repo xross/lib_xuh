@@ -4,6 +4,26 @@ lib_xuh change log
 UNRELEASED
 ----------
 
+  * ADDED:     Full-speed devices on XCORE.AI: a device that does not answer
+    the reset with a high-speed chirp is run at full speed
+  * ADDED:     XUH_GetDeviceSpeed(), and the speed in XUH_Device
+  * ADDED:     Transfer error codes (XUH_XFER_ERR_TIMEOUT, XUH_XFER_ERR_STALL,
+    XUH_XFER_ERR_PROTOCOL), mapped to XUH_Status by XUH_Host_TransferStatus().
+    A device that does not answer no longer blocks the transfer, and a STALL no
+    longer traps
+  * ADDED:     Check of the CRC16 and data toggle of received packets
+  * ADDED:     Simulator test of full-speed transfers
+  * CHANGED:   Channel slots are served round robin, and OUT slot 3 is served
+  * CHANGED:   Only start-of-frame packets are sent for 20 ms after the reset
+  * CHANGED:   XUH_Manager() uses fast mode during each transaction
+  * CHANGED:   On XCORE.AI, the reset waits up to 7 ms for a high-speed chirp
+    instead of indefinitely
+  * FIXED:     High-speed start-of-frame packets drifted, by 200 ns in each
+    microframe in simulation
+  * FIXED:     A high-speed IN packet whose length is 2 more than a multiple of
+    4 could be returned 4 bytes too long
+  * FIXED:     High-speed OUT packets could be cut short with six or more
+    logical cores running at 600 MHz
   * FIXED:     The high-speed transport cleared the ready flag of IN slot 0
     after any IN transfer, so the slot actually served was polled again
   * FIXED:     The high-speed transport faulted sending an OUT packet of 4

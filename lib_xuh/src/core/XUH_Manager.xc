@@ -40,8 +40,8 @@ XUH_ep_info xuh_ep_info[XUH_MAX_EPS * 2];
 
 extern unsigned char crc5Table[1024*2];
 
-//unsigned sofCounter = 0x41f1a5;
-unsigned sofCounter = 1;
+/* Ticks of the I/O loop, eight to a frame */
+unsigned sofCounter = 0;
 
 /* Address we will give device */
 unsigned devAddr = 0;
@@ -72,6 +72,21 @@ void GenerateTokens()
 }
 
 void XUH_IoLoop(XUX_chan epChans[]);
+
+/* Speed of the attached device: XUH_SPEED_HIGH or XUH_SPEED_FULL (xuh.h).
+ * Set before the I/O loop starts, so before any transfer completes. */
+unsigned xuh_deviceSpeed = 0;
+
+/* How long a reset waits for a high-speed device's chirp before treating
+ * the device as full speed. A device chirps within 6 ms of the reset. */
+#ifndef XUH_CHIRP_WAIT_TICKS
+#define XUH_CHIRP_WAIT_TICKS (700000) // 7 ms
+#endif
+/* Length of the reset of a full-speed device (at least 10 ms; 50 ms for a
+ * root port) */
+#ifndef XUH_FS_RESET_TICKS
+#define XUH_FS_RESET_TICKS (5000000) // 50 ms
+#endif
 
 #ifdef __XS2A__
 // from lib_xud/src/core/XUD_USBTile_Support.xc
@@ -470,6 +485,9 @@ void XUH_Manager(chanend c_ep_out[], unsigned epChanCount_out,
      * have no timeout, so enumeration would hang. A second reset recovered
      * that stick in every test. Windows also resets twice during enumeration
      * (reset, GET_DESCRIPTOR, reset), so devices are used to it. */
+#ifndef __XS2A__
+    int fullSpeed = 0;
+#endif
     for (int resetCount = 0; resetCount < 2; resetCount++)
     {
         if (resetCount)
@@ -492,7 +510,27 @@ void XUH_Manager(chanend c_ep_out[], unsigned epChanCount_out,
 #endif
 
         /* Wait for chirp K from device to signal high-speed */
+#ifdef __XS2A__
         flag1_port when pinseq(1) :> void;
+#else
+        t :> time;
+        select
+        {
+            case flag1_port when pinseq(1) :> void:
+                break;
+            case t when timerafter(time + XUH_CHIRP_WAIT_TICKS) :> void:
+                fullSpeed = 1;
+                break;
+        }
+        if (fullSpeed)
+        {
+            /* No chirp: a full-speed device. Hold SE0 for the rest of the
+             * reset, then idle in full-speed host mode (15k pull-downs). */
+            t when timerafter(time + XUH_FS_RESET_TICKS) :> void;
+            xuh_xs3_write_usb_phy_cfg(xuh_xs3_usb_phy_cfg(1, 1, 0, 1, 1));
+            break;
+        }
+#endif
 
         /* Wait for end of K chirp from device.. */
         flag1_port when pinseq(0) :> void;
@@ -550,6 +588,13 @@ void XUH_Manager(chanend c_ep_out[], unsigned epChanCount_out,
     XUD_HAL_Mode_DataTransfer();
 #endif
 
+#ifndef __XS2A__
+    if (fullSpeed)
+    {
+        xuh_deviceSpeed = 1; // XUH_SPEED_FULL
+        printstr("XUH full-speed device\n");
+    }
+#endif
     XUH_IoLoop(xuh_epChans);
 }
 
