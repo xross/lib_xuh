@@ -147,6 +147,60 @@ Control and bulk receive buffers must hold the endpoint's maximum packet
 size plus 4 bytes. The transport stores whole received words, including
 the CRC. For ISO IN use the buffer size below.
 
+Non-blocking transfers
+----------------------
+
+One client can keep a packet active on each of several slots. For example,
+an audio client can submit playback and capture packets while it waits for
+the next feedback interval. Use one owner per slot and a separate buffer
+for each outstanding packet.
+
+* ``XUH_SubmitIn()``, ``XUH_SubmitOut()`` and ``XUH_SubmitSetup()`` take the
+  same arguments as the blocking calls. Zero means the host accepted the
+  packet. A negative result means submission failed.
+* Keep the buffer on the USB tile and do not access it until you collect
+  the result. The alignment and size requirements are the same as for the
+  blocking calls. Submitting a SETUP packet does not submit its data or
+  status stages. Submit each stage after the previous one succeeds.
+* Call ``XUH_PollTransfer()`` from the client loop. ``XUH_XFER_PENDING``
+  means the packet is still active. Check this value before handling negative
+  results as errors. Otherwise the call consumes the result: an IN byte count
+  (possibly zero), zero for OUT or SETUP, or a transfer error. A second poll
+  without a new submission returns ``XUH_XFER_ERR_INVALID``.
+* A pending transfer or an unread result prevents reuse of the slot.
+  A new transfer returns ``XUH_XFER_ERR_BUSY``. Rebinding or configuring
+  the slot returns -1. A device that always answers NAK can keep a bulk
+  or control packet pending indefinitely. There is no cancellation API.
+
+For example, call this function once per pass through the client loop for
+one configured ISO IN slot. The application supplies ``handle_packet()``
+and ``handle_error()``:
+
+.. code-block:: c
+
+    void service_capture(XUH_Ep in)
+    {
+        static uint32_t packet[XUH_ISO_IN_BUFFER_BYTES / sizeof(uint32_t)];
+        static int pending;
+        if (pending) {
+            int result = XUH_PollTransfer(in);
+            if (result == XUH_XFER_PENDING) return;
+            if (result < 0) handle_error(result);
+            else handle_packet(packet, result, XUH_GetTransferTick(in));
+        }
+        int status = XUH_SubmitIn(in, (unsigned char *)packet);
+        pending = (status == 0);
+        if (!pending) handle_error(status);
+    }
+
+``XUH_GetTransferTick()`` reports when the final transaction ran, even if
+it failed. Read it after a blocking call completes or after collecting an
+asynchronous result, before reusing the slot. Tick zero is the first SOF
+after reset. The counter advances every 125 µs at both speeds. Subtract
+successive unsigned tick values to detect gaps across counter wrap. For
+example, a difference of two on a continuously armed interval-1 ISO slot
+indicates a missed microframe. The poll time does not affect the timestamp.
+
 High-speed isochronous endpoints
 --------------------------------
 
@@ -174,8 +228,8 @@ Submit one packet per call. The host can serve a ready ISO slot once every
 ``2^(bInterval - 1)`` microframes, starting at microframe zero. For example,
 interval 1 allows one audio packet every 125 µs and interval 4 allows one
 feedback packet every 1 ms. Slots share the round-robin scheduler. It does
-not reserve bandwidth or queue a packet for a missed interval. Use separate
-client tasks if one blocking call could delay another endpoint.
+not reserve bandwidth or queue a packet for a missed interval. Use the
+non-blocking calls to service multiple endpoints from one client task.
 
 * ``XUH_OutTransfer()`` sends DATA0 and returns 0 after transmission. The
   device does not acknowledge the data. The host rejects an oversized packet
@@ -205,8 +259,10 @@ There is no channel or task switch between them.
 3. At ``XUH_StartTransaction``, the packet code takes the selected endpoint
    and direction. It sends the token, transfers the data and handles the
    handshake or timeout. It does not scan the slot table.
-4. On completion, the scheduler clears the ready flag and sends the result
-   to the client. For a control or bulk retry, it leaves the slot ready and
+4. On completion, the scheduler stores the result and the service tick before
+   it clears the ready flag. It sends a channel notification only to a blocking
+   client. An asynchronous client can collect the result later without delaying
+   other slots. For a control or bulk retry, it leaves the slot ready and
    sends no result. It skips that slot for the rest of the tick. It also
    skips any ISO slot that has already had its turn.
 
@@ -222,9 +278,10 @@ the response timeout and 7 µs for the scan, protocol overhead and completion.
 This conservative budget applies even to short transfers. The next SOF
 uses its original deadline, independent of the number of transactions.
 
-The generic host is the only scheduler available. A USB exerciser would
-select transactions by time and order instead of scanning ready slots.
-The host API does not currently let an application specify token times.
+The generic host is the only scheduler available. Non-blocking submission
+lets an exerciser prepare packets independently and check the actual service
+ticks. It does not set token order or offsets within a microframe. Those
+controls require a programmable scheduler.
 
 Mass storage
 ============

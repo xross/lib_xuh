@@ -44,6 +44,15 @@ gives each answer that a device can: data packets of several lengths, NAK, NYET,
 STALL, silence, a repeated toggle, a bad CRC and an unexpected packet. A good
 transfer after each error checks that the transport recovers.
 
+``test_async`` uses one polling client and five busy threads. With the
+manager, this gives seven active threads (85.7 MIPS each). The test runs at
+USB clock offsets of 0, 5.6 and 11.1 ns. The peer checks the ACK time for a
+zero-length DATA1 status packet after SETUP. It then checks 48-byte ISO IN
+and OUT packets in each of ten consecutive microframes. It injects a CRC
+error, checks feedback in microframe eight, and NAKs a bulk OUT once. The
+client leaves the bulk result unread until the end, checks the original
+service tick, and switches back to blocking OUT with the next data PID.
+
 ``test_hs_load`` sends and receives high-speed packets of 512 bytes and of every
 tail length while six other threads run without waiting. That leaves the host
 600 / 7 = 85.7 MIPS during a transfer, close to the least it supports. A burst

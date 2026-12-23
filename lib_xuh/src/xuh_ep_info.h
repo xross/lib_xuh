@@ -1,0 +1,31 @@
+#ifndef XUH_EP_INFO_H_
+#define XUH_EP_INFO_H_
+
+/* Client-owned until publication and again after the result is collected.
+ * Keep the word offsets in sync with XUH_Manager_IoLoop.S. */
+#define XUH_SLOT_IDLE     0
+#define XUH_SLOT_ASYNC    1
+#define XUH_SLOT_BLOCKING 2
+
+#ifndef __ASSEMBLER__
+typedef struct XUH_ep_info
+{
+    unsigned chan_array_ptr;       // 0 Address of this slot in xuh_epChans
+    unsigned ep_xud_chanend;       // 1 Manager channel end
+    unsigned ep_client_chanend;    // 2 Client channel end
+    unsigned token;                // 3 SETUP, OUT or IN
+    unsigned data_pid;             // 4
+    unsigned buffer_addr;          // 5
+    unsigned word_length;          // 6 Negative word count
+    unsigned tail_length_bytes;    // 7 Tail bytes shifted left by 5
+    unsigned ep_addr;              // 8
+    unsigned iso_period;           // 9 Microframes per service interval, 0 for non-ISO
+    unsigned iso_max_bytes;        // 10 ISO payload limit
+    unsigned state;                // 11 XUH_SLOT_*, set and cleared by the client
+    int result;                    // 12 Bytes, zero or transfer error
+    unsigned tick;                 // 13 Tick of the final transaction
+    unsigned is_in;                // 14 Direction of the channel slot
+} XUH_ep_info;
+#endif
+
+#endif
