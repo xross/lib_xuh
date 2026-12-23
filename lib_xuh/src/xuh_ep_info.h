@@ -8,6 +8,11 @@
 #define XUH_SLOT_BLOCKING 2
 #define XUH_SLOT_TIMED    3
 
+#define XUH_TICK 12500  /* 125 us at 100 MHz */
+#ifndef XUH_HS_RESPONSE_TIMEOUT_TICKS
+#define XUH_HS_RESPONSE_TIMEOUT_TICKS 500
+#endif
+
 #ifndef __ASSEMBLER__
 typedef struct XUH_ep_info
 {

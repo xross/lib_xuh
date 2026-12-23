@@ -71,7 +71,11 @@ int XUH_SubmitSetup(XUH_Ep ep, unsigned char buffer[8]);
 unsigned XUH_GetNextTick(void);
 
 /* Queue one high-speed ISO packet for a specific service tick. offset is in
- * 10 ns reference ticks from the nominal SOF deadline (1..9000). IN requires
+ * 10 ns reference ticks from the nominal SOF deadline (default maximum
+ * 11300 minus twice the OUT length or twice the IN endpoint maximum).
+ * Keep the word-aligned buffer reserved until the result is collected.
+ * Round OUT storage up to whole words, with at least one readable word
+ * even for zero bytes. IN requires
  * length zero and XUH_ISO_IN_BUFFER_BYTES of storage. OUT takes a byte count.
  * Submit all slots before their SOF, less than 2^31 microframes ahead, with
  * space between offsets for the preceding packet and a slot scan. Ordinary

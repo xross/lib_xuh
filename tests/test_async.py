@@ -52,7 +52,7 @@ class AsyncDevice(HighSpeedDevice):
         self.send(bytes([ACK]))
         # Tick 10 must remain empty, including the expired OUT request.
         for tick, order in [(11, (capture, playback)), (12, (playback, capture))]:
-            for expected, offset in zip(order, (20000, 60000)):
+            for expected, offset in zip(order, (20000, 60000 if tick == 11 else 112040)):
                 assert self.next_token() == expected
                 actual_tick, actual_offset = self.tokens[-1]
                 assert actual_tick == tick, self.tokens[-1]

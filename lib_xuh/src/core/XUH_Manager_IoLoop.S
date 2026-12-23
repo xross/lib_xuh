@@ -53,14 +53,10 @@
 #define XFER_MISSED                     (-10)
 
 /* Times in reference clock ticks (100 MHz) */
-#define XUH_TICK                        12500   /* 125 us */
 
 /* From the end of the host's packet to the PID of the device's answer. A
  * device answers within 192 bit times at high speed and 6.5 at full speed; the
  * PHY adds to both. */
-#ifndef XUH_HS_RESPONSE_TIMEOUT_TICKS
-#define XUH_HS_RESPONSE_TIMEOUT_TICKS   500     /* 5 us */
-#endif
 #ifndef XUH_FS_RESPONSE_TIMEOUT_TICKS
 #define XUH_FS_RESPONSE_TIMEOUT_TICKS   2000    /* 20 us */
 #endif

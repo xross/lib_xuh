@@ -63,7 +63,13 @@ first, independent of submission order. It uses the same packet paths as
 ordinary transfers. The wire timing includes the dispatch and PHY delay.
 
 Allow time for the preceding packet and the slot scan. Use distinct offsets
-in the range 1 to 9000. A request too close to SOF can miss its deadline.
+greater than zero. The maximum offset with the default response timeout
+is 11300 minus twice the OUT byte count or twice the IN endpoint maximum.
+This allows 20 ns per payload byte including bit stuffing, 5 µs for the
+response and 7 µs for overhead. For example, a four-byte feedback poll can
+start at 112 µs, but an 800-byte IN endpoint must start by 97 µs.
+The manager needs at least 1 µs after the scan to arm the timer.
+A request too close to SOF can miss its deadline.
 Ordinary ready slots take precedence during a scan. For predictable timing,
 use only timed packets during the sequence. Collect each result with
 ``XUH_PollTransfer()`` before reusing the slot. ``XUH_XFER_ERR_MISSED``

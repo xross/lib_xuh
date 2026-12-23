@@ -168,12 +168,14 @@ XUH_ArmTimed:
     ldw         r4, sp[SP_TIMED_EP]
     ldw         r8, sp[SP_NEXT_TIME]
     sub         r11, r11, r10
-    ldc         r9, HS_RESERVE_TICKS
-    lsu         r9, r11, r9
-    bt          r9, XUH_TimedMiss
+    // SubmitIsoAt already reserved the wire time for this payload.
     sub         r8, r8, r11
+    // Allow 1 us to commit the slot, set the timer and reach waiteu
+    // (85 issue slots at the minimum supported issue rate).
+    ldc         r9, 100
     gettime     r11
     sub         r11, r8, r11
+    sub         r11, r11, r9
     ashr        r11, r11, 32
     bt          r11, XUH_TimedMiss
     ldw         r9, sp[SP_TIMED_BIT]
