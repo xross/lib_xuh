@@ -11,6 +11,7 @@ UNRELEASED
     XUH_XFER_ERR_PROTOCOL), mapped to XUH_Status by XUH_Host_TransferStatus().
     A device that does not answer no longer blocks the transfer, and a STALL no
     longer traps
+  * ADDED:     XUH_Host_ControlOut(): control transfers with an OUT data stage
   * ADDED:     Check of the CRC16 and data toggle of received packets
   * ADDED:     Simulator test of full-speed transfers
   * CHANGED:   Channel slots are served round robin, and OUT slot 3 is served
