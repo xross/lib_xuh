@@ -140,6 +140,18 @@ A receive buffer must hold the endpoint's maximum packet size plus 4 bytes. The
 transport stores whole received words, including the CRC, and a packet that is
 dropped is received into the same buffer.
 
+Waiting with a timeout
+======================
+
+``XUH_InTransfer()`` waits until the device sends a packet, which for an
+interrupt endpoint may be never. ``XUH_InTransfer_Start()`` starts the same
+transfer without waiting; ``XUH_InTransfer_Complete()`` then waits for it, or
+``XUH_InTransfer_WaitFor()`` waits for a given number of reference clock
+ticks and reports whether it completed. A transfer that has not completed
+stays armed: complete it before starting another on the same slot.
+``XUH_InTransfer_WaitForEither()`` waits in the same way for whichever of two
+started transfers completes first, and leaves the other armed.
+
 Mass storage
 ============
 
