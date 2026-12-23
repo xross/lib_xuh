@@ -87,3 +87,52 @@ start-of-frame packets do not drift, and the high-speed one
 
 ``pytest.ini`` selects this library suite by default. The player's native and
 pipeline fixtures live in the separate ``sw_usb_media_player`` repository.
+
+UAC2 hardware test
+------------------
+
+Run ``tests/hardware/uac2.py`` explicitly. It is outside default test
+discovery. Connect the XK-EVK-XU316 host directly to the XK-AUDIO-316-MC
+device by USB. Connect an XTAG to each board. Reserve both boards before
+running the test. The test loads the device into RAM, starts the host with
+xSCOPE and requires the selected mode's pass message within 15 seconds
+of starting the host.
+
+Use XTC Tools 15.3.1 and the Python environment and requirements above.
+Build the device in a separate sandbox: the host and device use different
+``lib_xud`` revisions. The following commands start in the ``lib_xuh``
+repository root. Set ``SW_USB_AUDIO`` to the absolute path of the reference
+design checkout. Set ``XUH_HOST_ADAPTER`` and ``XUH_DEVICE_ADAPTER`` to
+the respective XTAG serial numbers in the test environment.
+
+For a duplex test with the normal device firmware::
+
+    app="$SW_USB_AUDIO/app_usb_aud_xk_316_mc"
+    cmake -G "Unix Makefiles" -S "$app" -B "$app/build" -DEXTRA_BUILD_FLAGS=
+    xmake -C "$app/build" -j3 2AMi8o8xxxxxx
+    cmake -G "Unix Makefiles" -S examples/app_xuh_uac2 -B build-uac2 -DUAC2_LOOPBACK=OFF
+    xmake -C build-uac2 -j3
+    export XUH_DEVICE_XE="$app/bin/2AMi8o8xxxxxx/app_usb_aud_xk_316_mc_2AMi8o8xxxxxx.xe"
+    XUH_AUDIO_MODE=duplex python -m pytest -vs tests/hardware/uac2.py
+
+For digital loopback, rebuild both images in the same build directories.
+This replaces the previous images. Use the duplex commands to switch back::
+
+    cmake -S "$app" -B "$app/build" -DEXTRA_BUILD_FLAGS=-DUSB_LOOPBACK=1
+    xmake -C "$app/build" -j3 2AMi8o8xxxxxx
+    cmake -S examples/app_xuh_uac2 -B build-uac2 -DUAC2_LOOPBACK=ON
+    xmake -C build-uac2 -j3
+    XUH_AUDIO_MODE=loopback python -m pytest -vs tests/hardware/uac2.py
+
+Both modes require 16000 packets per data endpoint and 2000 feedback
+packets with no transfer errors or service gaps. Each IN packet must contain
+five to seven complete sample frames. The total must be within 160 frames
+of 96000. Feedback must be within 0.01 of six frames per microframe.
+Loopback also requires at most 480 frames of initial silence, followed
+by an uninterrupted sequence from frame zero on all eight channels.
+Playback ends with some frames still in the device FIFO. Only frames
+returned before capture stops are compared.
+
+Verified with ``sw_usb_audio`` at ``f5bd9db``, ``lib_xua`` at ``12b412c3``
+and device ``lib_xud`` v4.0.1. The host uses the revision in
+``lib_xuh/lib_build_info.cmake``.

@@ -377,9 +377,39 @@ application ``xuh_conf.h``.
 Examples
 ********
 
-The examples are for XK-EVK-XU316 with VBUS hardwired, and expect a high-speed
-USB mass storage device with a FAT volume. They use the XU316-only transport;
-the library's XS2 transport support is separate.
+The examples are for XK-EVK-XU316 with VBUS hardwired. The mass storage
+examples expect a high-speed USB mass storage device with a FAT volume.
+
+app_xuh_uac2
+============
+
+``examples/app_xuh_uac2`` tests an XK-AUDIO-316-MC running the XMOS USB
+Audio Reference Design, configuration ``2AMi8o8xxxxxx``. Connect the boards
+directly by USB. Start the device before the host. For build and test
+commands, see ``tests/README.rst``.
+
+The example uses the generic host scheduler. The application owns the UAC2
+requests, packet contents and feedback policy. It does not control token
+order or inject timing errors. The client looks for a single programmable
+internal clock and alternate setting 1 on each AudioStreaming interface.
+It requires eight channels of Type I PCM in four-byte subslots, high-speed
+asynchronous data endpoints every microframe and a four-byte explicit
+feedback endpoint every eight microframes. It sets the clock to 48000 Hz
+and reads it back before starting capture and playback.
+
+One client task keeps three packets outstanding, one per endpoint. It starts
+with six sample frames per OUT packet. Each valid feedback value gives the
+number of sample frames per microframe in 16.16 format. The client adds
+this value for each new packet and carries the fractional part forward.
+It checks service ticks independently for OUT, IN and feedback. After two
+seconds it drains the slots and sets both interfaces to alternate setting 0.
+
+By default the host sends a 1 kHz sine on channels 1 and 2 and silence on
+the other channels. The capture peaks and rising crossings are diagnostics.
+A USB pass alone does not check the analogue paths. In loopback mode the
+host sends a different value for each frame and channel and checks the
+returned samples after initial silence. This checks the device's USB
+buffer path, not its I2S pins or converters.
 
 app_xuh_msc
 ===========

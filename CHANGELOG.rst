@@ -4,6 +4,9 @@ lib_xuh change log
 UNRELEASED
 ----------
 
+  * ADDED:     app_xuh_uac2 exercises eight-channel duplex audio at 48 kHz
+    with explicit feedback. An optional hardware test checks the returned
+    samples with the reference device in USB loopback mode
   * ADDED:     XUH_SubmitIn(), XUH_SubmitOut(), XUH_SubmitSetup() and
     XUH_PollTransfer() for one outstanding packet per slot. XUH_GetTransferTick()
     reports the tick of the final transaction

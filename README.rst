@@ -30,9 +30,11 @@ The ``lib_xuh`` module provides the USB host transport, a host core that
 enumerates the attached device and describes it to the application, and a
 read-only mass storage class driver with optional FatFs disk functions.
 
-There are two examples for XK-EVK-XU316: ``app_xuh_msc``, a basic mass
-storage example that lists a directory and prints a text file, and
-``app_xuh_msc_bench``, which measures mass storage read rates. A separate
+There are three examples for XK-EVK-XU316. ``app_xuh_msc`` lists a directory
+and prints a text file. ``app_xuh_msc_bench`` measures mass storage read rates.
+``app_xuh_uac2`` tests 48 kHz duplex USB Audio with an XK-AUDIO-316-MC.
+It uses a small, application-specific UAC2 client so the exerciser controls
+packet contents and feedback processing directly. A separate
 `USB media player <https://github.com/xross/sw_usb_media_player>`_ uses this library.
 
 ********
@@ -47,6 +49,8 @@ Features
 * Device enumeration, reporting the interfaces and endpoints of the device
 * Read-only mass storage class driver, with optional FatFs disk functions
 * Basic USB mass storage example and read-rate benchmark
+* Eight-channel USB Audio example with explicit feedback and an optional
+  digital loopback check
 * Separate USB mass storage media player application
 * Support for mass storage devices with filesystem access (provided by FatFs)
 
@@ -78,7 +82,8 @@ Known issues
   (`#16 <https://github.com/xross/lib_xuh/issues/16>`__).
 * USB hubs are not supported
   (`#18 <https://github.com/xross/lib_xuh/issues/18>`__).
-* Mass storage is the only class driver; other classes can use the host core
+* Mass storage is the only general class driver. The UAC2 example supports
+  a specific reference device profile. Other classes can use the host core
   and transport directly
   (`#20 <https://github.com/xross/lib_xuh/issues/20>`__).
 
@@ -99,7 +104,7 @@ Required libraries (dependencies)
 *********************************
 
 The library depends on ``lib_xud``. ``lib_fatfs`` is needed only by applications
-that set ``XUH_MSC_FATFS``, as both examples do. Versions are pinned in
+that set ``XUH_MSC_FATFS``, as both mass storage examples do. Versions are pinned in
 ``lib_xuh/lib_build_info.cmake`` and ``examples/deps.cmake``.
 
 *************************
