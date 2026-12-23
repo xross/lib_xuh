@@ -26,6 +26,7 @@
  *  13 target tick while timed, then service tick
  *  14 IN slot flag
  *  15 timed ISO offset from the nominal SOF deadline
+ *  16 device address (used by the client only, to make the token)
  *
  * At high speed a byte takes 16.7 ns, so the paths from the device's PID to its
  * first word, round the word loops and from the end of a data packet to the ACK

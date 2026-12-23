@@ -4,6 +4,9 @@ lib_xuh change log
 UNRELEASED
 ----------
 
+  * ADDED:     XUH_BindSlot(): a device address for each channel slot, and
+    control slots other than slot 0, so that slots can serve different devices
+    on one bus. XUH_SetDeviceAddress() sets the address of the default device
   * ADDED:     XUH_GetNextTick() and XUH_SubmitIsoAt() for high-speed ISO
     packets at specified microframes and offsets from SOF. The latest
     offset depends on the payload size

@@ -45,6 +45,7 @@ Features
 * Multiple control or bulk transactions per high-speed microframe
 * High-speed isochronous IN and OUT, one transaction per service interval
 * Timed high-speed ISO packets at specified microframes and offsets from SOF
+* A device address for each channel slot
 * Device enumeration, reporting the interfaces and endpoints of the device
 * Read-only mass storage class driver, with optional FatFs disk functions
 * Basic USB mass storage example and read-rate benchmark

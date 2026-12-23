@@ -39,7 +39,8 @@ unsigned XUH_GetDeviceSpeed(void);
 
 XUH_Ep XUH_InitEp(chanend c);
 
-/* Bind an idle, non-control channel slot to a device bEndpointAddress.
+/* Bind an idle, non-control channel slot to a bEndpointAddress of the
+ * default device, whose address XUH_SetDeviceAddress() sets.
  * Channel slots are independent of USB endpoint numbers. The caller must use
  * an IN slot for an IN address and an OUT slot for an OUT address. Resets the
  * data toggle to DATA0 and disables ISO; call after SET_CONFIGURATION, before
@@ -47,6 +48,15 @@ XUH_Ep XUH_InitEp(chanend c);
  * Returns 0, or -1 for a null or busy slot, direction mismatch, reserved
  * address or control endpoint address. */
 int XUH_SetEndpointAddress(XUH_Ep ep, unsigned address);
+
+/* Bind an idle channel slot to one endpoint of one device: the device's
+ * address (0 to 127) and the endpoint's bEndpointAddress. The slot keeps
+ * this address until it is bound again, so slots can serve different devices
+ * on one bus, or a device that still has address 0 while another is in use.
+ * With endpoint 0 the slot is a control slot: an OUT slot accepts SETUP
+ * packets, and an IN slot does not check the data toggle. In other respects
+ * this is XUH_SetEndpointAddress(), with the same result. */
+int XUH_BindSlot(XUH_Ep ep, unsigned deviceAddress, unsigned endpointAddress);
 
 /* Configure an idle, bound high-speed ISO slot after enumeration. Pass the
  * endpoint descriptor's wMaxPacketSize and bInterval. Only one DATA0 packet
@@ -107,6 +117,9 @@ int XUH_InTransfer(XUH_Ep ep, unsigned char buffer[]);
 int XUH_OutTransfer(XUH_Ep ep, unsigned char buffer[], unsigned length);
 int XUH_SetupTransfer(XUH_Ep ep, unsigned char buffer[8]);
 
+/* Set the address of the default device, 0 after reset. Slot 0 in each
+ * direction and slots bound with XUH_SetEndpointAddress() use it, from the
+ * next packet submitted. Slots bound with XUH_BindSlot() do not. */
 void XUH_SetDeviceAddress(int address);
 /*****/
 

@@ -26,12 +26,10 @@ XUX_chan xuh_epChans0[XUH_MAX_EPS* 2];
 
 XUH_ep_info xuh_ep_info[XUH_MAX_EPS * 2];
 
-extern unsigned char crc5Table[1024*2];
-
 /* Ticks of the I/O loop, eight to a frame */
 unsigned sofCounter = 0;
 
-/* Address we will give device */
+/* Address of the default device: see XUH_SetDeviceAddress() */
 unsigned devAddr = 0;
 
 /* TODO get this from usb_defs.h */
@@ -40,24 +38,6 @@ unsigned devAddr = 0;
 #define USB_PIDn_SOF                    0xa5
 #define USB_PIDn_SETUP                  0x2d
 #define USB_PIDn_DATA0                  0xc3
-
-unsigned Token_Setup[XUH_MAX_EPS];
-unsigned Token_In[XUH_MAX_EPS];
-unsigned Token_Out[XUH_MAX_EPS];
-
-/* CRC[23:19], EP[18:15], Addr[14:8], PID[7:0] */
-void GenerateTokens()
-{
-    for(int i = 0; i<XUH_MAX_EPS; i++)
-    {
-        unsigned data = (i << 7) | devAddr;
-        unsigned char  crc5 = crc5Table[data];
-
-        Token_Setup[i] = (crc5 << 19) | (data << 8) | USB_PIDn_SETUP;
-        Token_Out[i] = (crc5 << 19) | (data << 8) | USB_PIDn_OUT;
-        Token_In[i] = (crc5 << 19) | (data << 8) | USB_PIDn_IN;
-    }
-}
 
 void XUH_IoLoop(XUX_chan epChans[]);
 
@@ -208,8 +188,6 @@ void XUH_Manager(chanend c_ep_out[], unsigned epChanCount_out,
 #endif
     int retVal = -1;
 
-    GenerateTokens();
-
     for(unsigned i = 0; i < epChanCount_out; i++)
     {
         int x;
@@ -230,9 +208,8 @@ void XUH_Manager(chanend c_ep_out[], unsigned epChanCount_out,
 
         xuh_ep_info[i].data_pid = USB_PIDn_DATA0;
 
-        xuh_ep_info[i].token = Token_Setup[i];
-
         xuh_ep_info[i].ep_addr = i;
+        xuh_ep_info[i].dev_addr = XUH_SLOT_DEFAULT_DEVICE;
 
         /* Send memory address of EP struct over channel */
         outuint(c_ep_out[i], x);
@@ -256,6 +233,7 @@ void XUH_Manager(chanend c_ep_out[], unsigned epChanCount_out,
         xuh_ep_info[i+XUH_MAX_EPS].data_pid = USB_PIDn_DATA0;
 
         xuh_ep_info[i+XUH_MAX_EPS].ep_addr = i;
+        xuh_ep_info[i+XUH_MAX_EPS].dev_addr = XUH_SLOT_DEFAULT_DEVICE;
         xuh_ep_info[i+XUH_MAX_EPS].is_in = 1;
 
         /* Load memmory address */

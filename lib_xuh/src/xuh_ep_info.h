@@ -8,6 +8,9 @@
 #define XUH_SLOT_BLOCKING 2
 #define XUH_SLOT_TIMED    3
 
+/* dev_addr of a slot that uses the default device's address */
+#define XUH_SLOT_DEFAULT_DEVICE 0x80
+
 #define XUH_TICK 12500  /* 125 us at 100 MHz */
 #ifndef XUH_HS_RESPONSE_TIMEOUT_TICKS
 #define XUH_HS_RESPONSE_TIMEOUT_TICKS 500
@@ -32,6 +35,7 @@ typedef struct XUH_ep_info
     unsigned tick;                 // 13 Target while timed, then completion tick
     unsigned is_in;                // 14 Direction of the channel slot
     unsigned offset;               // 15 Timed ISO start relative to SOF, in 10 ns units
+    unsigned dev_addr;             // 16 Device address, or XUH_SLOT_DEFAULT_DEVICE
 } XUH_ep_info;
 #endif
 

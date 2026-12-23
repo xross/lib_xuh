@@ -147,6 +147,32 @@ Control and bulk receive buffers must hold the endpoint's maximum packet
 size plus 4 bytes. The transport stores whole received words, including
 the CRC. For ISO IN use the buffer size below.
 
+Device addresses
+================
+
+Each channel slot sends its tokens to one device address. Slot 0 in each
+direction, and a slot bound with ``XUH_SetEndpointAddress()``, use the address
+of the default device. That is 0 after the reset, and then the address given
+to ``XUH_SetDeviceAddress()``, which ``XUH_Host_WaitForDevice()`` calls.
+
+``XUH_BindSlot()`` binds a slot to an endpoint of a device with any address,
+and the slot keeps that address. Slots can then serve different devices on one
+bus, each slot with its own data toggle. With endpoint 0 the slot is a control
+slot. Each device can thus have its own control slots, and a device that still
+has address 0 can be addressed while transfers to others continue:
+
+.. code-block:: c
+
+    XUH_BindSlot(control_out, 0, 0x00);     /* A new device, at address 0 */
+    XUH_BindSlot(control_in, 0, 0x80);
+    /* SET_ADDRESS, with address 9 */
+    XUH_BindSlot(control_out, 9, 0x00);
+    XUH_BindSlot(control_in, 9, 0x80);
+    XUH_BindSlot(bulk_in, 9, 0x81);
+
+This is a function of the transport only. The host core (``xuh_host.h``)
+enumerates one device, and hubs are not supported.
+
 Non-blocking transfers
 ----------------------
 
