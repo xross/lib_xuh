@@ -406,10 +406,20 @@ seconds it drains the slots and sets both interfaces to alternate setting 0.
 
 By default the host sends a 1 kHz sine on channels 1 and 2 and silence on
 the other channels. The capture peaks and rising crossings are diagnostics.
-A USB pass alone does not check the analogue paths. In loopback mode the
-host sends a different value for each frame and channel and checks the
-returned samples after initial silence. This checks the device's USB
-buffer path, not its I2S pins or converters.
+A USB pass alone does not check the analogue paths.
+
+For digital loopback, build the host with ``UAC2_LOOPBACK=ON``. Build the
+device with ``I2S_LOOPBACK=1`` and ``USB_LOOPBACK=0``. On the XK-AUDIO-316-MC,
+``lib_board_support`` powers down the ADCs and routes the digital output
+of each PCM5122 DAC back to the I2S inputs. The signal path is::
+
+    USB OUT -> lib_xua -> I2S TX -> DAC digital loopback -> I2S RX -> lib_xua -> USB IN
+
+The host sends a different value for each frame and channel. After initial
+silence it compares each returned sample with the expected value. This
+checks both USB directions and the physical I2S links. It does not measure
+analogue performance. Enabling ``USB_LOOPBACK`` instead would copy samples
+in the device firmware and bypass the I2S links.
 
 app_xuh_msc
 ===========

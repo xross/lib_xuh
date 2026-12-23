@@ -115,10 +115,13 @@ For a duplex test with the normal device firmware::
     export XUH_DEVICE_XE="$app/bin/2AMi8o8xxxxxx/app_usb_aud_xk_316_mc_2AMi8o8xxxxxx.xe"
     XUH_AUDIO_MODE=duplex python -m pytest -vs tests/hardware/uac2.py
 
-For digital loopback, rebuild both images in the same build directories.
-This replaces the previous images. Use the duplex commands to switch back::
+For digital I2S loopback through the four PCM5122 DACs, use the board's
+I2S jumper settings and rebuild both images in the same build directories.
+Keep the device's software loopback disabled. The host checks the returned
+data but cannot identify which path returned it. Use the duplex commands
+to switch back::
 
-    cmake -S "$app" -B "$app/build" -DEXTRA_BUILD_FLAGS=-DUSB_LOOPBACK=1
+    cmake -S "$app" -B "$app/build" "-DEXTRA_BUILD_FLAGS=-DI2S_LOOPBACK=1;-DUSB_LOOPBACK=0"
     xmake -C "$app/build" -j3 2AMi8o8xxxxxx
     cmake -S examples/app_xuh_uac2 -B build-uac2 -DUAC2_LOOPBACK=ON
     xmake -C build-uac2 -j3
@@ -133,6 +136,8 @@ by an uninterrupted sequence from frame zero on all eight channels.
 Playback ends with some frames still in the device FIFO. Only frames
 returned before capture stops are compared.
 
-Verified with ``sw_usb_audio`` at ``f5bd9db``, ``lib_xua`` at ``12b412c3``
-and device ``lib_xud`` v4.0.1. The host uses the revision in
+Verified with ``sw_usb_audio`` at ``f5bd9db``, ``lib_xua`` at ``12b412c3``,
+``lib_board_support`` v1.5.0 and device ``lib_xud`` v4.0.1. The board
+configures the digital return in ``xk_audio_316_mc_ab_AudioHwInit()``.
+The host uses the revision in
 ``lib_xuh/lib_build_info.cmake``.

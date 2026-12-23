@@ -22,18 +22,31 @@ static uint32_t sample(unsigned frame, unsigned channel)
 }
 
 static unsigned checked, mismatches, silence;
+static unsigned first_frame, first_channel;
+static uint32_t first_expected, first_received;
+
+static void compare(unsigned ch, uint32_t expected, uint32_t received)
+{
+    if (expected == received) return;
+    if (!mismatches) {
+        first_frame = silence + checked;
+        first_channel = ch;
+        first_expected = expected;
+        first_received = received;
+    }
+    ++mismatches;
+}
 
 static void check_frame(const uint32_t *data)
 {
-    /* The device sends silence until the playback FIFO is primed. */
+    /* Allow silence while the playback FIFO and I2S path fill. */
     if (!checked && !data[0]) {
+        for (unsigned ch = 1; ch < CHANNELS; ++ch) compare(ch, 0, data[ch]);
         ++silence;
-        for (unsigned ch = 1; ch < CHANNELS; ++ch)
-            if (data[ch]) ++mismatches;
         return;
     }
     for (unsigned ch = 0; ch < CHANNELS; ++ch)
-        if (data[ch] != sample(checked, ch)) ++mismatches;
+        compare(ch, sample(checked, ch), data[ch]);
     ++checked;
 }
 
@@ -41,6 +54,9 @@ static int check_signal(void)
 {
     printf("Loopback frames %u startup silence %u mismatched samples %u\n",
            checked, silence, mismatches);
+    if (mismatches)
+        printf("First mismatch at capture frame %u channel %u: expected %08x got %08x\n",
+               first_frame, first_channel + 1, (unsigned)first_expected, (unsigned)first_received);
     return mismatches || silence > RATE / 100 || !checked; /* Allow 10 ms to prime. */
 }
 #else

@@ -50,7 +50,7 @@ Features
 * Read-only mass storage class driver, with optional FatFs disk functions
 * Basic USB mass storage example and read-rate benchmark
 * Eight-channel USB Audio example with explicit feedback and an optional
-  digital loopback check
+  digital I2S loopback check through the XK-AUDIO-316-MC DACs
 * Separate USB mass storage media player application
 * Support for mass storage devices with filesystem access (provided by FatFs)
 
