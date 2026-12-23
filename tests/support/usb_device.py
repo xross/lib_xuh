@@ -63,11 +63,18 @@ class BulkInDevice(SimThread):
         # XUH resets the bus twice. The second reset follows 1 ms of high-speed
         # idle; its select pins match high-speed operation, so chirp after the
         # idle rather than on a pin change.
-        self.wait_until(self.xsi.get_time() + 1_200_000_000_000)
+        self.wait_until(self.xsi.get_time() + 1_100_000_000_000)
+        # Going back to full-speed termination gives a K too short to be a
+        # chirp (seen with a memory stick), which the host must ignore.
+        self.xsi.drive_periph_pin("XS1_USB_LS", 2)
+        self.wait_until(self.xsi.get_time() + 1_000_000_000)
+        self.xsi.drive_periph_pin("XS1_USB_LS", 0)
+        self.wait_until(self.xsi.get_time() + 100_000_000_000)
         self.chirp()
         print("USB device: attach and host chirp complete")
 
     def chirp(self):
+        assert not self.xsi.sample_port_pins(self.txv), "Host chirped before the device"
         self.xsi.drive_periph_pin("XS1_USB_LS", 2)  # DM high: device chirp K.
         self.wait_until(self.xsi.get_time() + 10_000_000_000)
         self.xsi.drive_periph_pin("XS1_USB_LS", 0)

@@ -82,6 +82,10 @@ unsigned xuh_deviceSpeed = 0;
 #ifndef XUH_CHIRP_WAIT_TICKS
 #define XUH_CHIRP_WAIT_TICKS (700000) // 7 ms
 #endif
+/* A chirp K lasts at least 1 ms. Anything shorter than this (USB 2.0 TFILT) is
+ * not one: a device going back to full-speed termination, during the second
+ * reset, can give a K of under 1 us. */
+#define XUH_CHIRP_FILTER_TICKS (250) // 2.5 us
 /* Length of the reset of a full-speed device (at least 10 ms; 50 ms for a
  * root port) */
 #ifndef XUH_FS_RESET_TICKS
@@ -510,18 +514,36 @@ void XUH_Manager(chanend c_ep_out[], unsigned epChanCount_out,
 #endif
 
         /* Wait for chirp K from device to signal high-speed */
-#ifdef __XS2A__
-        flag1_port when pinseq(1) :> void;
-#else
+        int chirp = 0;
         t :> time;
-        select
+#ifdef __XS2A__
+        while (!chirp)
+#else
+        while (!chirp && !fullSpeed)
+#endif
         {
-            case flag1_port when pinseq(1) :> void:
-                break;
-            case t when timerafter(time + XUH_CHIRP_WAIT_TICKS) :> void:
-                fullSpeed = 1;
-                break;
+            unsigned start;
+            select
+            {
+                case flag1_port when pinseq(1) :> void:
+                    t :> start;
+                    select
+                    {
+                        case flag1_port when pinseq(0) :> void:
+                            break;
+                        case t when timerafter(start + XUH_CHIRP_FILTER_TICKS) :> void:
+                            chirp = 1;
+                            break;
+                    }
+                    break;
+#ifndef __XS2A__
+                case t when timerafter(time + XUH_CHIRP_WAIT_TICKS) :> void:
+                    fullSpeed = 1;
+                    break;
+#endif
+            }
         }
+#ifndef __XS2A__
         if (fullSpeed)
         {
             /* No chirp: a full-speed device. Hold SE0 for the rest of the

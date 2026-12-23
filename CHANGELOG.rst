@@ -19,6 +19,8 @@ UNRELEASED
   * CHANGED:   XUH_Manager() uses fast mode during each transaction
   * CHANGED:   On XCORE.AI, the reset waits up to 7 ms for a high-speed chirp
     instead of indefinitely
+  * FIXED:     A K shorter than 2.5 us during the bus reset was taken as a
+    high-speed chirp, after which the device answered nothing
   * FIXED:     High-speed start-of-frame packets drifted, by 200 ns in each
     microframe in simulation
   * FIXED:     A high-speed IN packet whose length is 2 more than a multiple of
