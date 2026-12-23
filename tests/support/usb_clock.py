@@ -10,11 +10,13 @@ from Pyxsim import SimThread
 class UsbClock(SimThread):
     period_fs = 16666667
 
-    def __init__(self):
+    def __init__(self, offset_ns=0):
+        """`offset_ns` moves the clock against the core clock and its threads"""
         self.high = False
+        self.offset_fs = offset_ns * 1_000_000
 
     def run(self):
-        time = self.xsi.get_time()
+        time = self.xsi.get_time() + self.offset_fs
         self.xsi.drive_periph_pin("XS1_USB_CLK", 0)
         while True:
             time += self.period_fs / 2
