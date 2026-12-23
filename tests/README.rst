@@ -48,6 +48,12 @@ gives each answer that a device can: data packets of several lengths, NAK, NYET,
 STALL, silence, a repeated toggle, a bad CRC and an unexpected packet. A good
 transfer after each error checks that the transport recovers.
 
+``test_addresses`` binds slots to two device addresses on one high-speed bus,
+with the same endpoint numbers. The peer checks the address in every token and
+the data toggle of each slot. It also checks control transfers on slots other
+than slot 0, to address 0 and then to a new address, while it answers an IN
+from the other device with NAK.
+
 ``test_async`` uses one polling client and five busy threads. With the
 manager, this gives seven active threads (85.7 MIPS each). The test runs at
 USB clock offsets of 0, 5.6 and 11.1 ns. The peer checks the ACK time for a
