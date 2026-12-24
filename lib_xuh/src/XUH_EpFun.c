@@ -122,6 +122,7 @@ static int submit(XUH_ep_info *info, unsigned char buffer[], unsigned length,
         info->word_length = 0u - (length >> 2);
         info->tail_length_bytes = (length & 3u) << 5;
     }
+    info->cancel = 0; /* A request for the transfer before does not end this one */
     info->state = state;
     __asm__ volatile("" ::: "memory");
     *(volatile unsigned *)info->chan_array_ptr = (unsigned)info;
@@ -178,6 +179,17 @@ int XUH_SubmitIsoAt(XUH_Ep ep, unsigned char buffer[], unsigned length,
     info->tick = tick;
     info->offset = offset;
     return submit(info, buffer, length, info->is_in, 0, XUH_SLOT_TIMED);
+}
+
+int XUH_CancelTransfer(XUH_Ep ep)
+{
+    XUH_ep_info *info = (XUH_ep_info *)ep;
+    if (!info || info->state == XUH_SLOT_IDLE) return XUH_XFER_ERR_INVALID;
+    /* The scheduler reads this when it next comes to the slot. It posts the
+     * result as for any transfer, so there is nothing more to do here. */
+    info->cancel = 1;
+    __asm__ volatile("" ::: "memory");
+    return 0;
 }
 
 int XUH_PollTransfer(XUH_Ep ep)

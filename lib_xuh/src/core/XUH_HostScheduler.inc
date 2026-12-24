@@ -103,12 +103,13 @@ XUH_WaitForTick:
 
 /* Each tick starts with no slot deferred but those that sleep. A sleeping
  * slot is ready, so its entry in the channel array is its structure. Wake it
- * in a tick that is a multiple of its period. A slot that is awake stays
- * awake until it had its turn: if the other slots give it none in this tick,
- * it is tried in a tick after it, not at the next multiple. The period is
- * the longest time that the device allows between two tries, so a late try
- * must not become a missed one. This takes two instructions when no slot
- * sleeps, and 17 more for each one that does. */
+ * in a tick that is a multiple of its period, or at once when the client
+ * asked to cancel its transfer. A slot that is awake stays awake until it
+ * had its turn: if the other slots give it none in this tick, it is tried in
+ * a tick after it, not at the next multiple. The period is the longest time
+ * that the device allows between two tries, so a late try must not become a
+ * missed one. This takes two instructions when no slot sleeps, and 19 more
+ * for each one that does. */
 XUH_Schedule:
     ldw         r3, sp[SP_SLEEPING]
     bf          r3, XUH_Woken
@@ -128,6 +129,8 @@ XUH_WakeNext:
     ldw         r4, r5[r8]
     bf          r4, XUH_Wake            // No transfer on the slot now
     ldaw        r11, r4[11]
+    ldw         r8, r11[7]              // Cancel request: the scan must see the slot
+    bt          r8, XUH_Wake
     ldw         r11, r11[6]             // Service period (word 17)
     bf          r11, XUH_Wake
     sub         r11, r11, 1
@@ -183,6 +186,9 @@ XUH_ScanNext:
 XUH_ScanAdvanced:
     bt          r11, XUH_ScanSkip
     bf          r4, XUH_ScanSkip
+    ldaw        r10, r4[11]
+    ldw         r10, r10[7]             // Cancel request (word 18)
+    bt          r10, XUH_Cancel
     ldw         r11, r4[9]              // ISO period in microframes
     bf          r11, XUH_ScanFound
     ldw         r10, r4[11]
@@ -306,6 +312,15 @@ XUH_ArmTimed:
 XUH_TimedMiss:
     clre
     ldc         r9, -XFER_MISSED
+    neg         r9, r9
+    bu          XUH_Complete
+
+/* The client asked to end this transfer. Only the scan does it, between
+ * transactions, so a transfer is never taken away in the middle of one: it
+ * has its normal result if it completes first. */
+XUH_Cancel:
+    clre
+    ldc         r9, -XFER_CANCELLED
     neg         r9, r9
     bu          XUH_Complete
 XUH_ScanFound:

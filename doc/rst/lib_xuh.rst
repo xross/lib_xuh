@@ -219,7 +219,15 @@ for each outstanding packet.
 * A pending transfer or an unread result prevents reuse of the slot.
   A new transfer returns ``XUH_XFER_ERR_BUSY``. Rebinding or configuring
   the slot returns -1. A device that always answers NAK can keep a bulk
-  or control packet pending indefinitely. There is no cancellation API.
+  or control packet pending indefinitely.
+* ``XUH_CancelTransfer()`` asks the host to end such a transfer. The call does
+  not wait. The transfer ends with ``XUH_XFER_ERR_CANCELLED``, or with its
+  normal result if it completed first, so collect the result in the usual way.
+  The host ends the transfer when it next comes to the slot: normally within
+  one tick at high speed. With ``XUH_XFER_ERR_CANCELLED`` no data was
+  transferred and the data toggle is unchanged. The request also ends a
+  transfer started with ``XUH_InTransfer_Start()``, and a blocking call that
+  another task made on the slot.
 
 For example, call this function once per pass through the client loop for
 one configured ISO IN slot. The application supplies ``handle_packet()``
