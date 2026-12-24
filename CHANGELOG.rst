@@ -36,6 +36,8 @@ UNRELEASED
   * CHANGED:   Blocking and non-blocking calls share the same packet submission
     and result handling. Blocking calls still suspend the client core
   * CHANGED:   Channel slots are served round robin, and OUT slot 3 is served
+  * CHANGED:   Every connected channel slot is served, not only the first
+    four in each direction. A tile's channel ends allow 15 slots
   * CHANGED:   On XCORE.AI, the reset waits up to 7 ms for a high-speed chirp
     instead of indefinitely
   * CHANGED:   Only start-of-frame packets are sent for 20 ms after the reset

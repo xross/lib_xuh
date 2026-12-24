@@ -26,6 +26,13 @@ XUX_chan xuh_epChans0[XUH_MAX_EPS* 2];
 
 XUH_ep_info xuh_ep_info[XUH_MAX_EPS * 2];
 
+/* The scan order of the I/O loop (XUH_HostScheduler.inc): the index in
+ * xuh_epChans of each connected slot, their number, and the time that the
+ * scan of more than XUH_SCAN_FREE_SLOTS of them adds. */
+unsigned xuh_scanIndex[XUH_MAX_EPS * 2];
+unsigned xuh_scanCount = 0;
+unsigned xuh_scanExtraTicks = 0;
+
 /* Ticks of the I/O loop, eight to a frame */
 unsigned sofCounter = 0;
 
@@ -242,6 +249,13 @@ void XUH_Manager(chanend c_ep_out[], unsigned epChanCount_out,
         /* Send memory address of EP struct over channel */
         outuint(c_ep_in[i], x);
     }
+
+    for(unsigned i = 0; i < epChanCount_out; i++)
+        xuh_scanIndex[xuh_scanCount++] = i;
+    for(unsigned i = 0; i < epChanCount_in; i++)
+        xuh_scanIndex[xuh_scanCount++] = i + XUH_MAX_EPS;
+    if (xuh_scanCount > XUH_SCAN_FREE_SLOTS)
+        xuh_scanExtraTicks = (xuh_scanCount - XUH_SCAN_FREE_SLOTS) * XUH_SCAN_SLOT_TICKS;
 
 
     /* Make sure ports are on and reset port states */

@@ -16,6 +16,15 @@
 #define XUH_HS_RESPONSE_TIMEOUT_TICKS 500
 #endif
 
+/* Time kept free at high speed, besides the packet and the response timeout,
+ * for the slot scan, packet overhead, handshake and return to the tick timer:
+ * 7 us, with a scan of up to XUH_SCAN_FREE_SLOTS positions. Each further
+ * position takes 14 instructions: 163 ns at the 85.7 MIPS that the manager
+ * needs. */
+#define XUH_HS_OVERHEAD_TICKS 700
+#define XUH_SCAN_FREE_SLOTS   8
+#define XUH_SCAN_SLOT_TICKS   17
+
 #ifndef __ASSEMBLER__
 typedef struct XUH_ep_info
 {

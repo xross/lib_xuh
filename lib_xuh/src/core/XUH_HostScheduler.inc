@@ -12,19 +12,15 @@
 
 /* Only ISO slots specify a maximum IN length. Allow for a 1024-byte
  * payload with worst-case bit stuffing (20 us), the response timeout and
- * 7 us for the slot scan, packet overhead, handshake and return to the tick
- * timer. Times are in 100 MHz reference ticks. */
-#define HS_RESERVE_TICKS    (2000 + XUH_HS_RESPONSE_TIMEOUT_TICKS + 700)
+ * the overhead, to which xuh_scanExtraTicks adds the time to scan more than
+ * XUH_SCAN_FREE_SLOTS slots. Times are in 100 MHz reference ticks. */
+#define HS_RESERVE_TICKS    (2000 + XUH_HS_RESPONSE_TIMEOUT_TICKS + XUH_HS_OVERHEAD_TICKS)
 #define HS_RESCAN_TICKS     400         /* Sleep 4 us when no slot is ready */
 
 /* A NAK, bad CRC or repeated packet leaves the slot ready. Skip just this
- * slot for the rest of the tick. SP_SCAN already points to its successor. */
+ * slot for the rest of the tick. */
 XUH_Pending:
-    ldw         r6, sp[SP_SCAN]
-    sub         r6, r6, 1
-    zext        r6, 3
-    ldc         r7, 1
-    shl         r7, r7, r6
+    ldw         r7, sp[SP_SLOT_BIT]
     ldw         r3, sp[SP_DEFERRED]
     or          r3, r3, r7
     stw         r3, sp[SP_DEFERRED]
@@ -63,9 +59,10 @@ XUH_WaitForTick:
     eeu         res[r2]
     waiteu
 
-/* Scan positions 0-3 select OUT slots 0-3, 4-7 select IN slots 16-19. */
-#define SCAN_SLOTS                      8
-#define SCAN_IN_BASE                    16
+/* The scan positions are the connected slots: xuh_scanIndex has the channel
+ * array index of each, the OUT slots and then the IN slots, and xuh_scanCount
+ * their number. XUH_Manager() sets both. A position that is not ready takes
+ * 14 instructions, which XUH_SCAN_SLOT_TICKS allows for. */
 
 XUH_Schedule:
     ldc         r3, 0
@@ -79,6 +76,8 @@ XUH_Schedule:
 XUH_HsRescan:
     ldw         r6, sp[SP_NEXT_TIME]
     ldc         r7, HS_RESERVE_TICKS
+    ldw         r10, dp[xuh_scanExtraTicks]
+    add         r7, r7, r10
     gettime     r11
     sub         r6, r6, r11
     sub         r6, r6, r7
@@ -91,20 +90,20 @@ XUH_Scan:
     stw         r10, sp[SP_TIMED_OFFSET]
     ldw         r5, sp[SP_CHANS]
     ldw         r6, sp[SP_SCAN]         // r6: scan position
-    ldc         r7, SCAN_SLOTS          // r7: positions left
+    ldw         r7, dp[xuh_scanCount]   // r7: positions left
 XUH_ScanNext:
-    mov         r8, r6                  // r8: channel array index
-    ldc         r9, SCAN_IN_BASE - 4
-    shr         r11, r6, 2              // 1 for an IN slot
-    bf          r11, XUH_ScanIndexed
-    add         r8, r6, r9
-XUH_ScanIndexed:
+    ldaw        r11, dp[xuh_scanIndex]
+    ldw         r8, r11[r6]             // Channel array index of this position
     ldw         r4, r5[r8]
     ldc         r9, 1
     shl         r9, r9, r6              // Slot bit, before advancing the scan
     and         r11, r3, r9
     add         r6, r6, 1
-    zext        r6, 3
+    ldw         r10, dp[xuh_scanCount]
+    eq          r10, r6, r10
+    bf          r10, XUH_ScanAdvanced
+    ldc         r6, 0                   // After the last position comes the first
+XUH_ScanAdvanced:
     bt          r11, XUH_ScanSkip
     bf          r4, XUH_ScanSkip
     ldw         r11, r4[9]              // ISO period in microframes
@@ -179,6 +178,7 @@ XUH_ArmTimed:
     ashr        r11, r11, 32
     bt          r11, XUH_TimedMiss
     ldw         r9, sp[SP_TIMED_BIT]
+    stw         r9, sp[SP_SLOT_BIT]
     or          r3, r3, r9
     stw         r3, sp[SP_DEFERRED]
     ldaw        r6, r4[11]
@@ -195,5 +195,7 @@ XUH_TimedMiss:
     bu          XUH_Complete
 XUH_ScanFound:
     stw         r6, sp[SP_SCAN]         // Advance even if the transaction needs a retry
-    ldc         r6, SCAN_IN_BASE
-    lsu         r6, r8, r6              // Fall through to XUH_StartTransaction
+    stw         r9, sp[SP_SLOT_BIT]
+    ldaw        r6, r4[11]
+    ldw         r6, r6[3]               // IN slot flag (word 14)
+    eq          r6, r6, 0               // Fall through to XUH_StartTransaction

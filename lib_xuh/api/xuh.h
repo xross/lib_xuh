@@ -14,7 +14,9 @@ typedef unsigned int XUH_Ep;
 
 /* Host controller. Runs forever on its own logical core, which needs at least
  * 85 MIPS for a high-speed device. Slot 0 in each direction is the default
- * control endpoint. */
+ * control endpoint. Every connected slot is served. A slot uses two of the
+ * tile's 32 channel ends, so at most 15 can be connected, and fewer if the
+ * application uses channel ends on that tile itself. */
 void XUH_Manager(chanend epChans_out[], unsigned epChanCount_out,
                  chanend epChans_in[], unsigned epChanCount_in);
 
@@ -82,7 +84,8 @@ unsigned XUH_GetNextTick(void);
 
 /* Queue one high-speed ISO packet for a specific service tick. offset is in
  * 10 ns reference ticks from the nominal SOF deadline (default maximum
- * 11300 minus twice the OUT length or twice the IN endpoint maximum).
+ * 11300 minus twice the OUT length or twice the IN endpoint maximum, and
+ * minus 17 for each connected slot after the eighth).
  * Keep the word-aligned buffer reserved until the result is collected.
  * Round OUT storage up to whole words, with at least one readable word
  * even for zero bytes. IN requires

@@ -121,7 +121,12 @@ most one transaction. At both speeds:
 
 * Only start-of-frame packets are sent for 20 ms after the reset.
 * The channel slots are served in turn, so that an endpoint that keeps
-  answering NAK does not hold up the others.
+  answering NAK does not hold up the others. Every slot that the application
+  connects to ``XUH_Manager()`` is served. A slot uses two of the tile's 32
+  channel ends, so at most 15 slots can be connected, and fewer if the
+  application uses channel ends on the USB tile itself. At high speed, each
+  slot after the eighth adds 170 ns to the time that the host keeps free
+  before the next start of frame, for the longer scan of the slots.
 * The host checks the CRC16 of each received data packet. For control and
   bulk transfers it retries a packet with a bad CRC. For isochronous (ISO)
   transfers it reports the error to the client.

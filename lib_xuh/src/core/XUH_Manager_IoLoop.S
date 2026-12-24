@@ -114,6 +114,7 @@
 #define SP_TIMED_EP                     16      /* Earliest timed ISO slot in this scan */
 #define SP_TIMED_OFFSET                 17
 #define SP_TIMED_BIT                    18
+#define SP_SLOT_BIT                     19      /* Of the slot in the transaction */
 
 .globl XUH_IoLoop.nstackwords
 .globl XUH_IoLoop.maxthreads

@@ -8,6 +8,7 @@
 extern unsigned devAddr;
 extern unsigned xuh_deviceSpeed;
 extern const unsigned char crc5Table[];
+extern unsigned xuh_scanExtraTicks;
 
 #define PID_OUT   0xe1u
 #define PID_IN    0x69u
@@ -144,7 +145,8 @@ int XUH_SubmitIsoAt(XUH_Ep ep, unsigned char buffer[], unsigned length,
     /* A stuffed byte takes at most 19.45 ns on average. Keep the same
      * overhead and timeout margins as the ordinary high-speed scan. */
     unsigned bytes = info->is_in ? info->iso_max_bytes : length;
-    unsigned reserve = 2 * bytes + XUH_HS_RESPONSE_TIMEOUT_TICKS + 700;
+    unsigned reserve = 2 * bytes + XUH_HS_RESPONSE_TIMEOUT_TICKS + XUH_HS_OVERHEAD_TICKS +
+                       xuh_scanExtraTicks;
     if (reserve >= XUH_TICK || offset > XUH_TICK - reserve) return XUH_XFER_ERR_INVALID;
     info->tick = tick;
     info->offset = offset;
