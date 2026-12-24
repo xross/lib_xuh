@@ -105,6 +105,15 @@ only in ticks that are a multiple of the interval, in each of those, and that
 bulk OUT packets on another slot go out meanwhile. It also checks that a new
 transfer is tried at once, and that a slot bound again has no interval.
 
+``test_cancel`` runs at both speeds. The peer refuses each packet until the
+client cancels the transfer, and checks that the host then stops its tries.
+The cases are a polled IN, an IN that is waited for, an IN on a slot that
+sleeps for its service interval, an OUT (the next OUT has the same data
+toggle), a blocking IN cancelled from another task and, at high speed, a timed
+ISO IN. It also checks that the slot works afterwards, and that a request that
+comes after the transfer completed changes neither that result nor the next
+transfer.
+
 ``test_slots`` runs at both speeds. The peer refuses every packet of a transfer
 on one slot, and checks that transfers on the last OUT and IN slots still get
 their turn. It checks the reset recovery period (shortened to 1 ms in this
