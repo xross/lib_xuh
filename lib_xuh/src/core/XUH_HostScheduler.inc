@@ -18,12 +18,19 @@
 #define HS_RESCAN_TICKS     400         /* Sleep 4 us when no slot is ready */
 
 /* A NAK, bad CRC or repeated packet leaves the slot ready. Skip just this
- * slot for the rest of the tick. */
+ * slot for the rest of the tick. A slot with a service period then sleeps
+ * until a tick that is a multiple of the period: see XUH_Schedule. */
 XUH_Pending:
     ldw         r7, sp[SP_SLOT_BIT]
     ldw         r3, sp[SP_DEFERRED]
     or          r3, r3, r7
     stw         r3, sp[SP_DEFERRED]
+    ldaw        r10, r4[11]
+    ldw         r10, r10[6]             // Service period (word 17)
+    bf          r10, XUH_EndTurn
+    ldw         r10, sp[SP_SLEEPING]
+    or          r10, r10, r7
+    stw         r10, sp[SP_SLEEPING]
     bu          XUH_EndTurn
 
 /* r9: payload bytes for IN, 0 for OUT or SETUP, or a negative error. */
@@ -64,8 +71,40 @@ XUH_WaitForTick:
  * their number. XUH_Manager() sets both. A position that is not ready takes
  * 14 instructions, which XUH_SCAN_SLOT_TICKS allows for. */
 
+/* Each tick starts with no slot deferred but those that sleep. A sleeping
+ * slot is ready, so its entry in the channel array is its structure. Wake it
+ * in a tick that is a multiple of its period. This takes two instructions
+ * when no slot sleeps, and 17 more for each one that does. */
 XUH_Schedule:
-    ldc         r3, 0
+    ldw         r3, sp[SP_SLEEPING]
+    bf          r3, XUH_Woken
+    ldw         r5, sp[SP_CHANS]
+    ldw         r10, dp[sofCounter]
+    sub         r10, r10, 1             // r10: this tick
+    mov         r7, r3                  // r7: sleeping slots not yet looked at
+XUH_WakeNext:
+    clz         r6, r7
+    ldc         r9, 31
+    sub         r6, r9, r6              // r6: scan position of the last of them
+    ldc         r9, 1
+    shl         r9, r9, r6
+    andnot      r7, r9
+    ldaw        r11, dp[xuh_scanIndex]
+    ldw         r8, r11[r6]
+    ldw         r4, r5[r8]
+    bf          r4, XUH_Wake            // No transfer on the slot now
+    ldaw        r11, r4[11]
+    ldw         r11, r11[6]             // Service period (word 17)
+    bf          r11, XUH_Wake
+    sub         r11, r11, 1
+    and         r11, r11, r10
+    bt          r11, XUH_WakeSkip       // Not a multiple of the period
+XUH_Wake:
+    andnot      r3, r9
+XUH_WakeSkip:
+    bt          r7, XUH_WakeNext
+    stw         r3, sp[SP_SLEEPING]
+XUH_Woken:
     stw         r3, sp[SP_DEFERRED]
     ldw         r10, sp[SP_FULL_SPEED]
     bt          r10, XUH_Scan

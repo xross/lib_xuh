@@ -246,6 +246,22 @@ another on the same slot. ``XUH_InTransfer_WaitForEither()`` waits in the same
 way for whichever of two started transfers completes first, and leaves the
 other active. Do not use ``XUH_PollTransfer()`` on these transfers.
 
+Interrupt endpoints
+-------------------
+
+By default a transfer that the device answers with NAK is tried again in the
+next tick. That is correct for control and bulk endpoints. An interrupt
+endpoint has a service interval, ``bInterval`` in its descriptor, and its
+device usually answers NAK until it has something to send.
+``XUH_ConfigureInterruptEndpoint()`` gives a bound slot that interval. A
+transfer on the slot is first tried at once. After a NAK it is tried again
+only in ticks whose number is a multiple of the interval, and the other slots
+are served meanwhile.
+
+At high speed the interval is 2^(``bInterval`` - 1) microframes. At full speed
+``bInterval`` is in frames, and the host uses the largest power of two frames
+that is not more than it, so it does not try less often than the device asks.
+
 High-speed isochronous endpoints
 --------------------------------
 

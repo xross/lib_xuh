@@ -60,6 +60,18 @@ int XUH_SetEndpointAddress(XUH_Ep ep, unsigned address);
  * this is XUH_SetEndpointAddress(), with the same result. */
 int XUH_BindSlot(XUH_Ep ep, unsigned deviceAddress, unsigned endpointAddress);
 
+/* Set the service interval of an idle, bound interrupt slot after
+ * enumeration. Pass the endpoint descriptor's bInterval. A transfer is first
+ * tried at once. When the device answers NAK, it is then tried again only in
+ * ticks whose number is a multiple of the interval, not in each tick, and
+ * the other slots are served meanwhile. At high speed the interval is
+ * 2^(bInterval - 1) microframes (bInterval 1 to 16). At full speed it is the
+ * largest power of two frames that is not more than bInterval (1 to 255).
+ * Binding the slot again removes the interval. Returns 0, or -1 for an
+ * invalid slot or interval, an ISO slot, or a device whose speed is not yet
+ * known. */
+int XUH_ConfigureInterruptEndpoint(XUH_Ep ep, unsigned interval);
+
 /* Configure an idle, bound high-speed ISO slot after enumeration. Pass the
  * endpoint descriptor's wMaxPacketSize and bInterval. Only one DATA0 packet
  * per service interval is supported. Returns 0 on success, -1 for an invalid

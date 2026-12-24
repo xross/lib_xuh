@@ -27,6 +27,7 @@
  *  14 IN slot flag
  *  15 timed ISO offset from the nominal SOF deadline
  *  16 device address (used by the client only, to make the token)
+ *  17 service period of an interrupt slot in ticks, or 0
  *
  * At high speed a byte takes 16.7 ns, so the paths from the device's PID to its
  * first word, round the word loops and from the end of a data packet to the ACK
@@ -102,7 +103,7 @@
 #endif
 
 /* Stack frame */
-#define STACKWORDS                      20
+#define STACKWORDS                      22
 #define SP_NEXT_TIME                    8       /* Of the next tick */
 #define SP_FULL_SPEED                   9
 #define SP_RESPONSE_TIMEOUT             10
@@ -115,6 +116,7 @@
 #define SP_TIMED_OFFSET                 17
 #define SP_TIMED_BIT                    18
 #define SP_SLOT_BIT                     19      /* Of the slot in the transaction */
+#define SP_SLEEPING                     20      /* Interrupt slots that wait for their tick */
 
 .globl XUH_IoLoop.nstackwords
 .globl XUH_IoLoop.maxthreads
@@ -161,6 +163,7 @@ XUH_StoreTimes:
     stw         r10, sp[SP_SOF_GAP]
     ldc         r11, 0
     stw         r11, sp[SP_SCAN]
+    stw         r11, sp[SP_SLEEPING]
     ldc         r11, XUH_RESET_RECOVERY_TICKS
     stw         r11, sp[SP_RECOVER]
 

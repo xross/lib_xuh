@@ -45,6 +45,7 @@ static int bind(XUH_ep_info *info, unsigned device, unsigned address, unsigned c
     info->ep_addr = address & 0x0fu;
     info->data_pid = DATA0;
     info->iso_period = 0;
+    info->poll_period = 0;
     return 0;
 }
 
@@ -59,6 +60,31 @@ int XUH_BindSlot(XUH_Ep ep, unsigned deviceAddress, unsigned endpointAddress)
     return bind((XUH_ep_info *)ep, deviceAddress, endpointAddress, 1);
 }
 
+int XUH_ConfigureInterruptEndpoint(XUH_Ep ep, unsigned interval)
+{
+    XUH_ep_info *info = (XUH_ep_info *)ep;
+    unsigned speed = XUH_GetDeviceSpeed();
+    unsigned ticks;
+
+    if (!ep || info->state != XUH_SLOT_IDLE || !info->ep_addr || info->iso_period || !interval)
+        return -1;
+    if (speed == XUH_SPEED_HIGH) {
+        /* bInterval is an exponent: 2^(bInterval - 1) microframes */
+        if (interval > 16) return -1;
+        ticks = 1u << (interval - 1);
+    } else if (speed == XUH_SPEED_FULL) {
+        /* bInterval is in frames. The scheduler needs a power of two, so
+         * use the largest that is not more than it. */
+        if (interval > 255) return -1;
+        ticks = 8;
+        while (ticks * 2 <= interval * 8) ticks *= 2;
+    } else {
+        return -1;
+    }
+    info->poll_period = ticks;
+    return 0;
+}
+
 int XUH_ConfigureIsoEndpoint(XUH_Ep ep, unsigned maxPacketSize, unsigned interval)
 {
     XUH_ep_info *info = (XUH_ep_info *)ep;
@@ -67,6 +93,7 @@ int XUH_ConfigureIsoEndpoint(XUH_Ep ep, unsigned maxPacketSize, unsigned interva
         XUH_GetDeviceSpeed() != XUH_SPEED_HIGH ||
         !maxPacketSize || maxPacketSize > 1024 || !interval || interval > 16) return -1;
     info->data_pid = DATA0;
+    info->poll_period = 0;
     info->iso_period = 1u << (interval - 1);
     info->iso_max_bytes = maxPacketSize;
     return 0;
