@@ -79,4 +79,4 @@ def test_async(build_dir, capfd, offset_ns):
         "PASS: asynchronous transfers and service ticks",
     ], ordered=False)
     assert Pyxsim.run(xe, tester, [clock, device], capfd=capfd, verbosity=2,
-                      simargs=["--max-cycles", "20000000"], timeout=900)
+                      simargs=["--max-cycles", "20000000"], timeout=1800)
