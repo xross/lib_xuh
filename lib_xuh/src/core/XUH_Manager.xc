@@ -254,6 +254,9 @@ void XUH_Manager(chanend c_ep_out[], unsigned epChanCount_out,
         xuh_scanIndex[xuh_scanCount++] = i;
     for(unsigned i = 0; i < epChanCount_in; i++)
         xuh_scanIndex[xuh_scanCount++] = i + XUH_MAX_EPS;
+    /* The scan needs one position: with no slots, one that is never ready */
+    if (!xuh_scanCount)
+        xuh_scanIndex[xuh_scanCount++] = 0;
     if (xuh_scanCount > XUH_SCAN_FREE_SLOTS)
         xuh_scanExtraTicks = (xuh_scanCount - XUH_SCAN_FREE_SLOTS) * XUH_SCAN_SLOT_TICKS;
 

@@ -94,7 +94,8 @@ slot. It checks that both slots wait until the next microframe to retry and
 that other transfers can complete in a microframe with a NAK. At full speed
 it checks at most one transaction per tick and none in the last tick of a frame.
 ``test_slots_14`` is the same application with seven slots in each direction,
-at high speed: the transfers are then on the seventh slots.
+at high speed: the transfers are then on the seventh slots. It also checks
+the latest offset that a timed ISO packet can have with that number of slots.
 
 During the second bus reset the high-speed peers give a K of 1 us before their
 chirp, which the host must ignore.
