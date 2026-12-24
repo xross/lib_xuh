@@ -86,6 +86,12 @@ recovery after size, CRC, PID, handshake and timeout errors. The peer also
 sends a malformed 1056-byte payload. The client checks the buffer guard,
 then rebinds both slots for bulk transfers and checks ACKs and toggles.
 
+``test_interval`` runs at both speeds. One IN slot has a service interval.
+The peer refuses its packet three times, and checks that the host tries again
+only in ticks that are a multiple of the interval, in each of those, and that
+bulk OUT packets on another slot go out meanwhile. It also checks that a new
+transfer is tried at once, and that a slot bound again has no interval.
+
 ``test_slots`` runs at both speeds. The peer refuses every packet of a transfer
 on one slot, and checks that transfers on the last OUT and IN slots still get
 their turn. It checks the reset recovery period (shortened to 1 ms in this
