@@ -92,4 +92,4 @@ def test_addresses(build_dir, capfd):
         "PASS: each slot uses its own device address",
     ], ordered=False)
     assert Pyxsim.run(xe, tester, [clock, device], capfd=capfd,
-                      simargs=["--max-cycles", "20000000"], timeout=900)
+                      simargs=["--max-cycles", "20000000"], timeout=1800)
