@@ -66,6 +66,7 @@ typedef struct XUH_ep_info
     unsigned offset;               // 15 Timed ISO start relative to SOF, in 10 ns units
     unsigned dev_addr;             // 16 Device address, or XUH_SLOT_DEFAULT_DEVICE
     unsigned poll_period;          // 17 Ticks between tries after a NAK (a power of two), or 0
+    unsigned cancel;               // 18 Set by the client to make the scheduler end the transfer
 } XUH_ep_info;
 #endif
 

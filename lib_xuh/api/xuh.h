@@ -38,6 +38,7 @@ unsigned XUH_GetDeviceSpeed(void);
 #define XUH_XFER_ERR_INVALID  (-8) /* Invalid slot, buffer or operation */
 #define XUH_XFER_PENDING      (-9) /* Poll again; the transfer is still active */
 #define XUH_XFER_ERR_MISSED  (-10) /* ISO deadline passed; no token sent */
+#define XUH_XFER_ERR_CANCELLED (-11) /* Ended by XUH_CancelTransfer(); no data moved */
 
 XUH_Ep XUH_InitEp(chanend c);
 
@@ -120,6 +121,21 @@ int XUH_SubmitIsoAt(XUH_Ep ep, unsigned char buffer[], unsigned length,
  * XUH_XFER_ERR_INVALID. A zero-length IN packet is a completed transfer. */
 int XUH_PollTransfer(XUH_Ep ep);
 
+/* Ask the host to end the transfer on `ep`, for example one that the device
+ * keeps answering with NAK. The call does not wait. The transfer then ends
+ * with XUH_XFER_ERR_CANCELLED, or with its normal result if it completed
+ * first: collect the result as for any transfer, with XUH_PollTransfer(),
+ * XUH_InTransfer_Complete() or XUH_InTransfer_WaitFor(). A blocking call on
+ * the slot in another task returns the result. The host ends the transfer
+ * when it next comes to the slot: normally within one tick at high speed. At
+ * full speed one slot gets a turn in each tick, and the host makes no
+ * transaction while a device recovers from its reset, so it can take longer.
+ * With XUH_XFER_ERR_CANCELLED no data was transferred and the data toggle is
+ * unchanged, so the same packet can be submitted again. The slot can be bound
+ * again after the result is collected.
+ * Returns 0, or XUH_XFER_ERR_INVALID if the slot has no transfer. */
+int XUH_CancelTransfer(XUH_Ep ep);
+
 /* Tick of the final transaction, including a failed one. Read after
  * collecting the result and before resubmission. One tick is 125 us at
  * either speed. Use unsigned subtraction across the 32-bit wrap. */
@@ -137,7 +153,8 @@ int XUH_InTransfer(XUH_Ep ep, unsigned char buffer[]);
  * Start one transfer on a slot: the result is that of XUH_SubmitIn(). Then
  * complete it exactly once, with XUH_InTransfer_Complete() or with a
  * XUH_InTransfer_WaitFor() that returns 1, before starting another on that
- * slot. A transfer that is not complete stays active: there is no cancel.
+ * slot. A transfer that is not complete stays active until then: use
+ * XUH_CancelTransfer() to end it sooner.
  * Do not use XUH_PollTransfer() on a transfer started this way. */
 int XUH_InTransfer_Start(XUH_Ep ep, unsigned char buffer[]);
 

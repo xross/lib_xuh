@@ -28,6 +28,7 @@
  *  15 timed ISO offset from the nominal SOF deadline
  *  16 device address (used by the client only, to make the token)
  *  17 service period of an interrupt slot in ticks, or 0
+ *  18 cancel request: the scheduler ends the transfer when it next comes to the slot
  *
  * At high speed a byte takes 16.7 ns, so the paths from the device's PID to its
  * first word, round the word loops and from the end of a data packet to the ACK
@@ -53,6 +54,7 @@
 #define XFER_CRC                        (-5)
 #define XFER_SIZE                       (-6)
 #define XFER_MISSED                     (-10)
+#define XFER_CANCELLED                  (-11)
 
 /* Times in reference clock ticks (100 MHz) */
 
