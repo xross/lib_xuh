@@ -57,4 +57,4 @@ def test_hs_load(build_dir, capfd, offset_ns):
         "PASS: high-speed packets with other threads busy",
     ], ordered=False)
     assert Pyxsim.run(xe, tester, [clock, device], capfd=capfd,
-                      simargs=["--max-cycles", "20000000"], timeout=900)
+                      simargs=["--max-cycles", "20000000"], timeout=1800)

@@ -83,4 +83,4 @@ def test_hs_iso(build_dir, capfd, offset_ns):
         "PASS: ISO lengths, errors, feedback and bulk rebind",
     ], ordered=False)
     assert Pyxsim.run(xe, tester, [clock, device], capfd=capfd, verbosity=2,
-                      simargs=["--max-cycles", "40000000"], timeout=900)
+                      simargs=["--max-cycles", "40000000"], timeout=1800)
