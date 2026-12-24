@@ -44,11 +44,38 @@ Features
 * Blocking and non-blocking packet transfers with a service tick per result
 * Multiple control or bulk transactions per high-speed microframe
 * High-speed isochronous IN and OUT, one transaction per service interval
+* Timed high-speed ISO packets at specified microframes and offsets from SOF
 * Device enumeration, reporting the interfaces and endpoints of the device
 * Read-only mass storage class driver, with optional FatFs disk functions
 * Basic USB mass storage example and read-rate benchmark
 * Separate USB mass storage media player application
 * Support for mass storage devices with filesystem access (provided by FatFs)
+
+Timed ISO packets
+=================
+
+After enumeration, use ``XUH_GetNextTick()`` to choose a future microframe.
+Queue each packet with ``XUH_SubmitIsoAt()`` before that SOF. The tick must
+be a multiple of the endpoint service period. The offset is in 10 ns units
+from the nominal SOF deadline. For example, offsets of 2000 and 6000 request
+transactions at 20 and 60 µs. The manager selects the earliest timed slot
+first, independent of submission order. It uses the same packet paths as
+ordinary transfers. The wire timing includes the dispatch and PHY delay.
+
+Allow time for the preceding packet and the slot scan. Use distinct offsets
+greater than zero. The maximum offset with the default response timeout
+is 11300 minus twice the OUT byte count or twice the IN endpoint maximum.
+This allows 20 ns per payload byte including bit stuffing, 5 µs for the
+response and 7 µs for overhead. For example, a four-byte feedback poll can
+start at 112 µs, but an 800-byte IN endpoint must start by 97 µs.
+The manager needs at least 1 µs after the scan to arm the timer.
+A request too close to SOF can miss its deadline.
+Ordinary ready slots take precedence during a scan. For predictable timing,
+use only timed packets during the sequence. Collect each result with
+``XUH_PollTransfer()`` before reusing the slot. ``XUH_XFER_ERR_MISSED``
+means that the manager could not arm the timer in time. It sends no token
+for that request. To omit a service interval, submit the next packet with
+the next desired tick.
 
 ************
 Known issues

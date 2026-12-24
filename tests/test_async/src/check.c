@@ -92,6 +92,25 @@ void check_async(chanend c_out[3], chanend c_in[3])
     expect("bulk ACK", XUH_PollTransfer(bulk), 0);
     expect("bulk retry tick", (int)XUH_GetTransferTick(bulk), 1);
     expect("bulk DATA1", XUH_OutTransfer(bulk, bulk_data, 4), 0);
+    unsigned first = XUH_GetNextTick() + 1;
+    expect("timed bulk", XUH_SubmitIsoAt(bulk, audio_out, 48, first, 2000), XUH_XFER_ERR_INVALID);
+    expect("bad phase", XUH_SubmitIsoAt(fb, feedback, 0, first | 1, 2000), XUH_XFER_ERR_INVALID);
+    expect("too late", XUH_SubmitIsoAt(in, audio_in, 0, first, 11205), XUH_XFER_ERR_INVALID);
+    expect("expired", XUH_SubmitIsoAt(out, audio_out, 48, first - 3, 2000), 0);
+    expect("miss", collect(out), XUH_XFER_ERR_MISSED);
+    expect("short lead", XUH_SubmitIsoAt(in, audio_in, 0, first - 1, 300), 0);
+    expect("arm miss", collect(in), XUH_XFER_ERR_MISSED);
+    expect("arm tick", (int)XUH_GetTransferTick(in), (int)first - 1);
+    for (unsigned i = 0; i < 2; ++i) {
+        unsigned tick = first + i;
+        expect("timed OUT", XUH_SubmitIsoAt(out, audio_out, 48, tick, i ? 2000 : 6000), 0);
+        expect("timed IN", XUH_SubmitIsoAt(in, audio_in, 0, tick, i ? 11204 : 2000), 0);
+        expect("timed busy", XUH_SubmitIsoAt(in, audio_in, 0, tick, 3000), XUH_XFER_ERR_BUSY);
+        expect("timed IN result", collect(in), 48);
+        expect("timed OUT result", collect(out), 0);
+        expect("timed IN tick", (int)XUH_GetTransferTick(in), (int)tick);
+        expect("timed OUT tick", (int)XUH_GetTransferTick(out), (int)tick);
+    }
     printstrln("PASS: asynchronous transfers and service ticks");
     _Exit(0);
 }

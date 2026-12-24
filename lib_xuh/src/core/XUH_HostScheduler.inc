@@ -87,6 +87,8 @@ XUH_HsRescan:
     ldw         r3, sp[SP_DEFERRED]
 
 XUH_Scan:
+    ldc         r10, XUH_TICK
+    stw         r10, sp[SP_TIMED_OFFSET]
     ldw         r5, sp[SP_CHANS]
     ldw         r6, sp[SP_SCAN]         // r6: scan position
     ldc         r7, SCAN_SLOTS          // r7: positions left
@@ -107,6 +109,9 @@ XUH_ScanIndexed:
     bf          r4, XUH_ScanSkip
     ldw         r11, r4[9]              // ISO period in microframes
     bf          r11, XUH_ScanFound
+    ldw         r10, r4[11]
+    eq          r10, r10, XUH_SLOT_TIMED
+    bt          r10, XUH_ScanTimed
 
     /* ISO periods are powers of two. Anchor their phase at microframe 0.
      * XUH_Tick has already incremented sofCounter for the current tick. */
@@ -118,11 +123,34 @@ XUH_ScanIndexed:
     or          r3, r3, r9
     stw         r3, sp[SP_DEFERRED]
     bu          XUH_ScanFound
+
+/* A timed slot has already been checked for interval alignment. Compare
+ * ticks modulo 2^32. Save the earliest request, irrespective of scan order. */
+XUH_ScanTimed:
+    ldaw        r10, r4[11]
+    ldw         r11, r10[2]
+    ldw         r8, dp[sofCounter]
+    sub         r8, r8, 1
+    sub         r11, r11, r8
+    ashr        r8, r11, 32
+    bt          r8, XUH_TimedMiss
+    bt          r11, XUH_ScanSkip
+    ldw         r10, r10[4]
+    ldw         r11, sp[SP_TIMED_OFFSET]
+    lsu         r11, r10, r11
+    bf          r11, XUH_ScanSkip
+    stw         r4, sp[SP_TIMED_EP]
+    stw         r10, sp[SP_TIMED_OFFSET]
+    stw         r9, sp[SP_TIMED_BIT]
 XUH_ScanSkip:
     sub         r7, r7, 1
     bt          r7, XUH_ScanNext
     ldw         r10, sp[SP_FULL_SPEED]
     bt          r10, XUH_Idle           // Full speed: tick timer still armed
+    ldw         r10, sp[SP_TIMED_OFFSET]
+    ldc         r11, XUH_TICK
+    lsu         r8, r10, r11
+    bt          r8, XUH_ArmTimed
 
     /* A client may still be preparing its next packet. The admission
      * check above leaves more than a scan and this delay before the SOF. */
@@ -133,6 +161,38 @@ XUH_ScanSkip:
     ldap        r11, XUH_HsRescan
     setv        res[r2], r11
     waiteu
+
+/* The slot owns the timer until its offset. Never slide a late packet into
+ * the next interval or consume the time reserved for the next SOF. */
+XUH_ArmTimed:
+    ldw         r4, sp[SP_TIMED_EP]
+    ldw         r8, sp[SP_NEXT_TIME]
+    sub         r11, r11, r10
+    // SubmitIsoAt already reserved the wire time for this payload.
+    sub         r8, r8, r11
+    // Allow 1 us to commit the slot, set the timer and reach waiteu
+    // (85 issue slots at the minimum supported issue rate).
+    ldc         r9, 100
+    gettime     r11
+    sub         r11, r8, r11
+    sub         r11, r11, r9
+    ashr        r11, r11, 32
+    bt          r11, XUH_TimedMiss
+    ldw         r9, sp[SP_TIMED_BIT]
+    or          r3, r3, r9
+    stw         r3, sp[SP_DEFERRED]
+    ldaw        r6, r4[11]
+    ldw         r6, r6[3]
+    eq          r6, r6, 0
+    setd        res[r2], r8
+    ldap        r11, XUH_StartTransaction
+    setv        res[r2], r11
+    waiteu
+XUH_TimedMiss:
+    clre
+    ldc         r9, -XFER_MISSED
+    neg         r9, r9
+    bu          XUH_Complete
 XUH_ScanFound:
     stw         r6, sp[SP_SCAN]         // Advance even if the transaction needs a retry
     ldc         r6, SCAN_IN_BASE

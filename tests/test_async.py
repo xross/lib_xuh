@@ -50,6 +50,17 @@ class AsyncDevice(HighSpeedDevice):
         assert self.next_token() == bulk
         assert self.receive(10) == data_packet(DATA1, bytes([1, 2, 3, 4]))
         self.send(bytes([ACK]))
+        # Tick 10 must remain empty, including the expired OUT request.
+        for tick, order in [(11, (capture, playback)), (12, (playback, capture))]:
+            for expected, offset in zip(order, (20000, 60000 if tick == 11 else 112040)):
+                assert self.next_token() == expected
+                actual_tick, actual_offset = self.tokens[-1]
+                assert actual_tick == tick, self.tokens[-1]
+                assert abs(actual_offset - offset) < 500, self.tokens[-1]
+                if expected == playback:
+                    assert self.receive(10) == data_packet(DATA0, bytes([9]) + bytes(47))
+                else:
+                    self.send(data_packet(DATA0, bytes(48)))
         self.check_timing()
         print("PASS: ten duplex microframes with feedback and bulk retry")
 

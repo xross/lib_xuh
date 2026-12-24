@@ -6,6 +6,12 @@
 #define XUH_SLOT_IDLE     0
 #define XUH_SLOT_ASYNC    1
 #define XUH_SLOT_BLOCKING 2
+#define XUH_SLOT_TIMED    3
+
+#define XUH_TICK 12500  /* 125 us at 100 MHz */
+#ifndef XUH_HS_RESPONSE_TIMEOUT_TICKS
+#define XUH_HS_RESPONSE_TIMEOUT_TICKS 500
+#endif
 
 #ifndef __ASSEMBLER__
 typedef struct XUH_ep_info
@@ -23,8 +29,9 @@ typedef struct XUH_ep_info
     unsigned iso_max_bytes;        // 10 ISO payload limit
     unsigned state;                // 11 XUH_SLOT_*, set and cleared by the client
     int result;                    // 12 Bytes, zero or transfer error
-    unsigned tick;                 // 13 Tick of the final transaction
+    unsigned tick;                 // 13 Target while timed, then completion tick
     unsigned is_in;                // 14 Direction of the channel slot
+    unsigned offset;               // 15 Timed ISO start relative to SOF, in 10 ns units
 } XUH_ep_info;
 #endif
 
