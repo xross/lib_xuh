@@ -30,4 +30,4 @@ def test_hs_bulk_out(build_dir, capfd):
         "PASS: bulk OUT slot=1 endpoint=2 address=5, every tail length",
     ])
     assert Pyxsim.run(xe, tester, [clock, device], capfd=capfd,
-                      simargs=["--max-cycles", "20000000"], timeout=300)
+                      simargs=["--max-cycles", "20000000"], timeout=1800)

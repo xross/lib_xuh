@@ -18,6 +18,10 @@ used to observe UTMI traffic. It is compiled in single-issue mode to match the
 host assembly entry points. A simulator-only define reduces connection debounce
 to 100 microseconds; normal builds keep the existing 100 millisecond debounce.
 
+Each simulation ends at its ``--max-cycles`` limit at the latest. The process
+timeout of 30 minutes is only a guard against a simulator that does not end: a
+loaded host can run a simulation several times slower than an idle one.
+
 ``test_short_bulk_in`` binds endpoint slot 1 to endpoint 4 at address 5. The peer
 checks the host's IN token and CRC5, returns a seven-byte DATA0 packet with CRC16,
 and checks the host ACK. The application checks the byte count, payload and guard

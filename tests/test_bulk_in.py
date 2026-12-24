@@ -20,4 +20,4 @@ def test_short_bulk_in(build_dir, capfd):
         "PASS: bulk IN slot=1 endpoint=4 address=5 bytes=7 guards intact",
     ])
     assert Pyxsim.run(xe, tester, [clock, device], capfd=capfd,
-                      simargs=["--max-cycles", "10000000"], timeout=300)
+                      simargs=["--max-cycles", "10000000"], timeout=1800)

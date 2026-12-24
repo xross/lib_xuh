@@ -68,4 +68,4 @@ def test_answers(build_dir, capfd, device_type):
         f"PASS: every answer, at {device.speed}",
     ], ordered=False)
     assert Pyxsim.run(xe, tester, [clock, device], capfd=capfd,
-                      simargs=["--max-cycles", "40000000"], timeout=900)
+                      simargs=["--max-cycles", "40000000"], timeout=1800)

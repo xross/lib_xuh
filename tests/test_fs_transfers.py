@@ -46,4 +46,4 @@ def test_fs_transfers(build_dir, capfd):
         "PASS: full-speed IN tails, NAK, repeat, OUT tails, STALL and timeout",
     ], ordered=False)
     assert Pyxsim.run(xe, tester, [clock, device], capfd=capfd,
-                      simargs=["--max-cycles", "30000000"], timeout=900)
+                      simargs=["--max-cycles", "30000000"], timeout=1800)
