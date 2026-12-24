@@ -75,6 +75,8 @@ of 16 full OUT packets crosses a microframe boundary. The peer checks that
 multiple packets fit in one microframe, that some start at least 75 µs after
 SOF and that no token starts in the last 30 µs. The test runs at three USB
 clock offsets. The UTMI peer models byte transfers, not physical bit stuffing.
+``test_hs_load_14`` is the same application with seven slots in each direction,
+for a long slot scan, at one clock offset.
 
 ``test_hs_iso`` alternates ISO OUT and IN in the same high-speed microframe
 with six busy threads at the same three clock offsets as ``test_hs_load``.
@@ -91,6 +93,8 @@ build). At high speed, the peer also refuses the first packet on the last OUT
 slot. It checks that both slots wait until the next microframe to retry and
 that other transfers can complete in a microframe with a NAK. At full speed
 it checks at most one transaction per tick and none in the last tick of a frame.
+``test_slots_14`` is the same application with seven slots in each direction,
+at high speed: the transfers are then on the seventh slots.
 
 During the second bus reset the high-speed peers give a K of 1 us before their
 chirp, which the host must ignore.

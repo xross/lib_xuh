@@ -7,7 +7,10 @@
 
 #include "xuh.h"
 
+/* In each direction: 4, or 7 in the test_slots_14 build */
+#ifndef SLOTS
 #define SLOTS 4
+#endif
 #define TRANSFERS 3
 
 static void fail(const char *what, int value)

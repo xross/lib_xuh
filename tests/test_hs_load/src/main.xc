@@ -8,7 +8,12 @@
 #define LOAD_THREADS 6
 #endif
 
-void check_hs_load(chanend c_out[2], chanend c_in[2]);
+/* Slots in each direction: 2, or 7 in the test_hs_load_14 build */
+#ifndef SLOTS
+#define SLOTS 2
+#endif
+
+void check_hs_load(chanend c_out[SLOTS], chanend c_in[SLOTS]);
 
 static void busy(void)
 {
@@ -17,9 +22,9 @@ static void busy(void)
 
 int main(void)
 {
-    chan c_out[2], c_in[2];
+    chan c_out[SLOTS], c_in[SLOTS];
     par {
-        on tile[0]: XUH_Manager(c_out, 2, c_in, 2);
+        on tile[0]: XUH_Manager(c_out, SLOTS, c_in, SLOTS);
         on tile[0]: {
 #ifdef LOAD_CLIENT_FAST
             set_thread_fast_mode_on();

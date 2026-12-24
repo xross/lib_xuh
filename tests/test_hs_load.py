@@ -41,11 +41,13 @@ class LoadDevice(HighSpeedDevice):
             assert offset <= 95_000, f"Late token in microframe {frame}: SOF + {offset:.0f} ns"
 
 
-@pytest.mark.parametrize("offset_ns", [0, 5.6, 11.1], ids=lambda offset_ns: f"clock+{offset_ns}ns")
-def test_hs_load(build_dir, capfd, offset_ns):
+@pytest.mark.parametrize("app, offset_ns", [("test_hs_load", 0), ("test_hs_load", 5.6),
+                                            ("test_hs_load", 11.1), ("test_hs_load_14", 0)],
+                         ids=lambda value: value if isinstance(value, str) else f"clock+{value}ns")
+def test_hs_load(build_dir, capfd, app, offset_ns):
     """High-speed packets without gaps, at the lowest thread speed supported,
-    at three phases of the 16.7 ns USB clock."""
-    xe = build_dir / "bin/test_hs_load.xe"
+    at three phases of the 16.7 ns USB clock, and with a scan of 14 slots."""
+    xe = build_dir / f"bin/{app}.xe"
     Pyxsim.build(xe, build_dir=build_dir)
     clock = UsbClock(offset_ns)
     device = LoadDevice(clock, address=5, script=SCRIPT)

@@ -77,12 +77,15 @@ def refusing(device_type):
     return RefusingDevice
 
 
-@pytest.mark.parametrize("device_type", [HighSpeedDevice, FullSpeedDevice],
-                         ids=lambda device_type: device_type.speed)
-def test_slots(build_dir, capfd, device_type):
+@pytest.mark.parametrize("app, device_type", [("test_slots", HighSpeedDevice),
+                                              ("test_slots", FullSpeedDevice),
+                                              ("test_slots_14", HighSpeedDevice)],
+                         ids=lambda value: value if isinstance(value, str) else value.speed)
+def test_slots(build_dir, capfd, app, device_type):
     """Every slot gets its turn while one is answered NAK, and none gets one
-    until the device has had time to recover from the reset."""
-    xe = build_dir / "bin/test_slots.xe"
+    until the device has had time to recover from the reset. test_slots_14
+    has seven slots in each direction, and uses the last of them."""
+    xe = build_dir / f"bin/{app}.xe"
     Pyxsim.build(xe, build_dir=build_dir)
     clock = UsbClock()
     device = refusing(device_type)(clock, address=5, script=SCRIPT)

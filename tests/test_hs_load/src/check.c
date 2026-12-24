@@ -10,6 +10,9 @@
 #include "lengths.h"
 
 #define PACKET_BYTES 512
+#ifndef SLOTS
+#define SLOTS 2
+#endif
 #define GUARD 0xa7
 
 static const unsigned lengths[] = {LOAD_LENGTHS};
@@ -31,15 +34,20 @@ static uint8_t expected(unsigned packet, unsigned i)
     return (uint8_t)(packet * 16 + i * 7 + (i >> 8));
 }
 
-void check_hs_load(chanend c_out[2], chanend c_in[2])
+void check_hs_load(chanend c_out[SLOTS], chanend c_in[SLOTS])
 {
     static uint8_t data[2 * PACKET_BYTES + 8] __attribute__((aligned(4)));
 
     /* Initialise every peer in the order the manager publishes its handles. */
-    XUH_InitEp(c_out[0]);
-    XUH_Ep out = XUH_InitEp(c_out[1]);
-    XUH_InitEp(c_in[0]);
-    XUH_Ep in = XUH_InitEp(c_in[1]);
+    XUH_Ep out = 0, in = 0;
+    for (unsigned i = 0; i < SLOTS; i++) {
+        XUH_Ep ep = XUH_InitEp(c_out[i]);
+        if (i == 1) out = ep;
+    }
+    for (unsigned i = 0; i < SLOTS; i++) {
+        XUH_Ep ep = XUH_InitEp(c_in[i]);
+        if (i == 1) in = ep;
+    }
     if (XUH_SetEndpointAddress(in, 0x84) || XUH_SetEndpointAddress(out, 0x02)) fail("bind", 0, 0);
     XUH_SetDeviceAddress(5);
 
