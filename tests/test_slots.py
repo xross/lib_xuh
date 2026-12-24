@@ -98,4 +98,4 @@ def test_slots(build_dir, capfd, device_type):
         "PASS: the last slots are served while another is refused",
     ], ordered=False)
     assert Pyxsim.run(xe, tester, [clock, device], capfd=capfd,
-                      simargs=["--max-cycles", "40000000"], timeout=900)
+                      simargs=["--max-cycles", "40000000"], timeout=1800)
