@@ -12,7 +12,10 @@
  * bInterval 3 is 2 frames (16 ticks) at full speed. */
 #define HS_INTERVAL 4
 #define FS_INTERVAL 3
+#define HS_PERIOD 8
+#define FS_PERIOD 16
 #define BULK_PACKETS 8
+#define TICK 12500u /* 125 us of the 100 MHz reference clock */
 
 static uint8_t in_data[68] __attribute__((aligned(4)));
 static uint8_t out_data[8] __attribute__((aligned(4)));
@@ -77,9 +80,15 @@ void check_interval(chanend c_out[2], chanend c_in[2])
     }
     interrupt_in(interrupt, 0x40);
 
-    /* A new transfer does not wait for the interval. */
+    /* A new transfer does not wait for the interval. Submit it in the middle
+     * of one: the result must be there sooner than the start of the next. */
+    unsigned period = full_speed ? FS_PERIOD : HS_PERIOD;
+    while (((XUH_GetNextTick() - 1) & (period - 1)) != period / 2) {}
+    unsigned start = get_reference_time();
     expect("submit interrupt IN again", XUH_SubmitIn(interrupt, in_data), 0);
     interrupt_in(interrupt, 0x50);
+    unsigned elapsed = get_reference_time() - start;
+    if (elapsed > 3 * TICK) expect("ticks to a new interrupt IN", (int)elapsed, 3 * TICK);
 
     /* Bound again, the slot has no interval: the peer sees a try in each tick. */
     expect("bind interrupt again", XUH_SetEndpointAddress(interrupt, 0x81), 0);

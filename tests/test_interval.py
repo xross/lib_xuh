@@ -57,6 +57,9 @@ def polled(device_type):
             for earlier, later in zip(first[1:], first[2:]):
                 assert later - earlier == period, f"Tries at ticks {first}"
             assert all(tick % period == 0 for tick in first[1:]), f"Tries at ticks {first}"
+            # A new transfer is tried at once. The client submits it in the
+            # middle of an interval, and checks the time to its result.
+            assert second[0] % period, f"New transfer tried at tick {second[0]}, the start of an interval"
             # The other slot is served while the interrupt slot waits
             waiting = [tick for tick in bulk_ticks if first[1] < tick < first[-1]]
             assert len(waiting) >= 2, f"Bulk at ticks {bulk_ticks}, interrupt at {first}"
