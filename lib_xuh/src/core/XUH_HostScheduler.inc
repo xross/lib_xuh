@@ -317,8 +317,10 @@ XUH_TimedMiss:
 
 /* The client asked to end this transfer. Only the scan does it, between
  * transactions, so a transfer is never taken away in the middle of one: it
- * has its normal result if it completes first. */
+ * has its normal result if it completes first. At full speed this is the
+ * slot's turn in the tick. */
 XUH_Cancel:
+    stw         r6, sp[SP_SCAN]         // The slot had its turn: start the next scan after it
     clre
     ldc         r9, -XFER_CANCELLED
     neg         r9, r9
