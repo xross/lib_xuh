@@ -170,8 +170,13 @@ int XUH_Device_FindInterface(const XUH_Device *device, int classCode, int subCla
 
 /* Bind a free channel slot to an endpoint address (direction bit included)
  * of the device of `host`, and return its handle. Slots stay claimed until
- * the next XUH_Host_WaitForDevice(). */
+ * XUH_Host_ReleaseEndpoint() or the next XUH_Host_WaitForDevice(). */
 XUH_Status XUH_Host_ClaimEndpoint(XUH_Host *host, unsigned address, XUH_Ep *ep);
+
+/* Give back a slot that XUH_Host_ClaimEndpoint() returned, so that it can be
+ * claimed again, for this or another device on the bus. The slot must have
+ * no transfer. Returns XUH_ERR_PROTOCOL if `ep` is not a claimed slot. */
+XUH_Status XUH_Host_ReleaseEndpoint(XUH_Host *host, XUH_Ep ep);
 
 /* Control transfer with a device-to-host data stage. Receives up to `length`
  * bytes (the wLength sent) into `buffer`, which needs no particular alignment,

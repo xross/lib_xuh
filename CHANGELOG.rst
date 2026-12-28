@@ -35,6 +35,7 @@ UNRELEASED
   * ADDED:     XUH_Host_EnumerateChild() enumerates one more device on the
     bus, as behind a hub. The devices share the control slots and the data
     slots of the first device
+  * ADDED:     XUH_Host_ReleaseEndpoint() gives a claimed channel slot back
   * ADDED:     XUH_InTransfer_Start(), XUH_InTransfer_Complete(),
     XUH_InTransfer_WaitFor() and XUH_InTransfer_WaitForEither(): an IN
     transfer, or the first of two, waited for with a timeout while the

@@ -259,6 +259,26 @@ XUH_Status XUH_Host_ClaimEndpoint(XUH_Host *host, unsigned address, XUH_Ep *ep)
     return status;
 }
 
+XUH_Status XUH_Host_ReleaseEndpoint(XUH_Host *host, XUH_Ep ep)
+{
+    XUH_Host *bus = bus_of(host);
+    XUH_Status status = XUH_ERR_PROTOCOL;
+
+    if (bus->lock) lock_acquire(bus->lock);
+    for (unsigned i = 0; i < XUH_MAX_DATA_EPS; i++) {
+        if (i < bus->outCount && bus->out[i] == ep && (bus->outClaimed & (1u << i))) {
+            bus->outClaimed = (uint8_t)(bus->outClaimed & ~(1u << i));
+            status = XUH_OK;
+        }
+        if (i < bus->inCount && bus->in[i] == ep && (bus->inClaimed & (1u << i))) {
+            bus->inClaimed = (uint8_t)(bus->inClaimed & ~(1u << i));
+            status = XUH_OK;
+        }
+    }
+    if (bus->lock) lock_release(bus->lock);
+    return status;
+}
+
 static XUH_Status get_descriptor(XUH_Host *host, unsigned type, uint8_t *buffer,
                                  unsigned length)
 {
