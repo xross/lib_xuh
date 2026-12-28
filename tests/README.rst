@@ -44,22 +44,24 @@ endpoints that get a slot again, and for no other. A claim of an endpoint
 that has a slot fails with no request to the device, and a claim is good
 when the device answers that request with STALL.
 
-``test_hub`` runs the hub driver against a peer with a six-port hub
+``test_hub`` runs the hub driver against a peer with a seven-port hub
 (``Hub`` in ``support/usb_bus.py``): high-speed devices on ports 1 and 4, no
 device on port 2, a full-speed device on port 3, a device on port 5 that
-leaves during the reset of its port and a device on port 6 that gives no
-answer. It checks the port power,
-that the driver waits for the end of each port reset, the enumeration of the
-two high-speed devices, the results for the other two ports, that a port with
-a device that is not used is disabled again, and the status change reports
-after the peer takes a device off its port and puts a new device on a port.
-The connection of the new device changes again at first, and the test checks
-that the driver resets the port only when it is stable. One device gives no
-answer after its first port reset, and one at each try: the test checks that
-the driver resets the port again, three times at most. One status read fails
-during a port reset: the test checks that the next call, for another port,
-waits for the end of that reset and disables the port, and the peer fails the
-test for a port reset during the reset of a port.
+leaves during the reset of its port, a device on port 6 that gives no answer
+and a low-speed device on port 7. It checks the port power, that the driver
+waits for the end of each port reset, the enumeration of the two high-speed
+devices and, with split transactions, of the full-speed device, control and
+bulk transfers to that device, the results for the other ports, that a port
+with a device that is not used is disabled again, and the status change
+reports after the peer takes a device off its port and puts a new device on
+a port. The connection of the new device changes again at first, and the
+test checks that the driver resets the port only when it is stable. The
+full-speed device and one high-speed device give no answer after their first
+port reset, and one device at each try: the test checks that the driver
+resets the port again, three times at most. One status read fails during a
+port reset: the test checks that the next call, for another port, waits for
+the end of that reset and disables the port, and the peer fails the test for
+a port reset during the reset of a port.
 
 In the same test, the device on port 1 connects only a moment before the
 driver clears the connection reports at the open. The peer fails the test if a

@@ -1,8 +1,8 @@
 /* The hub driver against the hub of the device peer in tests/test_hub.py:
  * high-speed devices on ports 1 and 4, no device on port 2, a full-speed
  * device on port 3, a device on port 5 that leaves during its reset and a
- * device on port 6 that gives no answer. The device on port 4 gives no
- * answer after its first reset. */
+ * device on port 6 that gives no answer and a low-speed device on port 7.
+ * The devices on ports 3 and 4 give no answer after their first reset. */
 #include <stdint.h>
 #include <stdlib.h>
 #include <print.h>
@@ -59,11 +59,13 @@ static void port_status(const char *what, unsigned port, unsigned status, unsign
 void check_hub(chanend c_out[2], chanend c_in[3])
 {
     unsigned ports = 99, status, change;
+    XUH_Ep full_out, full_in;
+    static uint8_t packet[72] __attribute__((aligned(4)));
 
     XUH_Host_Init(&host, c_out[0], c_in[0], &c_out[1], 1, &c_in[1], 2);
     expect("hub", XUH_Host_WaitForDevice(&host, &hub_device), XUH_OK);
     expect("open the hub", XUH_Hub_Open(&hub, &host, &hub_device), XUH_OK);
-    expect("ports", hub.portCount, 6);
+    expect("ports", hub.portCount, 7);
     expect("current of the hub", hub.busCurrent, 100);
 
     /* Every port has power, and each device has connected. The driver has
@@ -71,7 +73,7 @@ void check_hub(chanend c_out[2], chanend c_in[3])
     port_status("port 1 with power", 1, XUH_HUB_PORT_POWER | XUH_HUB_PORT_CONNECTION, 0);
     port_status("port 2 with power", 2, XUH_HUB_PORT_POWER, 0);
     expect("status of port 0", XUH_Hub_GetPortStatus(&hub, 0, &status, &change), XUH_ERR_PROTOCOL);
-    expect("status of port 7", XUH_Hub_GetPortStatus(&hub, 7, &status, &change), XUH_ERR_PROTOCOL);
+    expect("status of port 8", XUH_Hub_GetPortStatus(&hub, 8, &status, &change), XUH_ERR_PROTOCOL);
 
     /* The device on port 1 connected only a moment before the driver cleared
      * the connection reports. The peer fails the test if the port is reset
@@ -86,14 +88,21 @@ void check_hub(chanend c_out[2], chanend c_in[3])
                 XUH_HUB_PORT_HIGH_SPEED, 0);
     expect("port 2, with no device", XUH_Hub_EnumeratePort(&hub, 2, &child[1], &device[1]),
            XUH_ERR_DISCONNECTED);
-    /* A full-speed device: the port is disabled again */
-    expect("port 3, full speed", XUH_Hub_EnumeratePort(&hub, 3, &child[2], &device[2]),
-           XUH_ERR_UNSUPPORTED);
-    port_status("port 3 after the reset", 3, XUH_HUB_PORT_POWER | XUH_HUB_PORT_CONNECTION, 0);
+    /* A full-speed device: the hub makes its transactions. The device gives
+     * no answer after the first reset of its port, so the hub has STALL as
+     * the result, and the driver resets the port again. */
+    expect("port 3, full speed", XUH_Hub_EnumeratePort(&hub, 3, &child[2], &device[2]), XUH_OK);
+    expect("address of the device on port 3", device[2].address, XUH_DEVICE_ADDRESS + 2);
+    expect("device on port 3", device[2].vendorId, 0x4444);
+    expect("speed of the device on port 3", device[2].speed, XUH_SPEED_FULL);
+    expect("control packet size of the device on port 3", device[2].maxPacketSize0, 8);
+    port_status("port 3 with its device", 3,
+                XUH_HUB_PORT_POWER | XUH_HUB_PORT_CONNECTION | XUH_HUB_PORT_ENABLE, 0);
     /* The device gives no answer after the first reset of its port: the
      * driver resets the port again. The address of the first try is not lost. */
     expect("port 4", XUH_Hub_EnumeratePort(&hub, 4, &child[3], &device[3]), XUH_OK);
-    expect("address of the device on port 4", device[3].address, XUH_DEVICE_ADDRESS + 2);
+    expect("address of the device on port 4", device[3].address, XUH_DEVICE_ADDRESS + 3);
+    expect("speed of the device on port 4", device[3].speed, XUH_SPEED_HIGH);
     expect("device on port 4", device[3].vendorId, 0x3333);
     /* The device leaves during the reset: no wait for the end of a reset
      * that the hub does not report */
@@ -117,7 +126,11 @@ void check_hub(chanend c_out[2], chanend c_in[3])
     expect("port 6, no answer", XUH_Hub_EnumeratePort(&hub, 6, &extra, &none), XUH_ERR_TIMEOUT);
     port_status("port 6 after the tries", 6,
                 XUH_HUB_PORT_POWER | XUH_HUB_PORT_CONNECTION | XUH_HUB_PORT_HIGH_SPEED, 0);
-    expect("port 7", XUH_Hub_EnumeratePort(&hub, 7, &extra, &none), XUH_ERR_PROTOCOL);
+    /* A low-speed device: the port is disabled again */
+    expect("port 7, low speed", XUH_Hub_EnumeratePort(&hub, 7, &extra, &none), XUH_ERR_UNSUPPORTED);
+    port_status("port 7 after the reset", 7,
+                XUH_HUB_PORT_POWER | XUH_HUB_PORT_CONNECTION | XUH_HUB_PORT_LOW_SPEED, 0);
+    expect("port 8", XUH_Hub_EnumeratePort(&hub, 8, &extra, &none), XUH_ERR_PROTOCOL);
     expect("open a device that is not a hub", XUH_Hub_Open(&not_a_hub, &child[0], &device[0]),
            XUH_ERR_UNSUPPORTED);
 
@@ -139,6 +152,20 @@ void check_hub(chanend c_out[2], chanend c_in[3])
     pattern_in(&child[3], "control IN from port 4", 0x30, 20);
     pattern_in(&host, "control IN from the hub", 0x10, 20);
 
+    /* Split transactions to the full-speed device: a control transfer in
+     * packets of 8 bytes, and its bulk endpoints */
+    pattern_in(&child[2], "control IN from port 3", 0x40, 20);
+    expect("claim OUT of the full-speed device", XUH_Host_ClaimEndpoint(&child[2], 0x02, &full_out),
+           XUH_OK);
+    expect("claim IN of the full-speed device", XUH_Host_ClaimEndpoint(&child[2], 0x82, &full_in),
+           XUH_OK);
+    for (unsigned i = 0; i < 8; i++) packet[i] = (uint8_t)(0x60 + i);
+    expect("OUT to the full-speed device", XUH_OutTransfer(full_out, packet, 8), 0);
+    expect("IN from the full-speed device", XUH_InTransfer(full_in, packet), 8);
+    for (unsigned i = 0; i < 8; i++)
+        if (packet[i] != (uint8_t)(0x70 + i)) expect("IN data of the full-speed device", packet[i], 0x70 + i);
+    pattern_in(&child[3], "control IN from port 4 after split transactions", 0x38, 8);
+
     /* The peer takes the device off port 4. The hub reports the port until
      * the change is cleared. */
     expect("unplug", XUH_Host_ControlNoData(&host, VENDOR_OUT, REQUEST_UNPLUG, 4, 0), XUH_OK);
@@ -152,7 +179,7 @@ void check_hub(chanend c_out[2], chanend c_in[3])
      * status again after the clear, finds the device, and gives it the time
      * of a new connection. */
     expect("port 4, device back", XUH_Hub_EnumeratePort(&hub, 4, &child[3], &device[3]), XUH_OK);
-    expect("new address of the device on port 4", device[3].address, XUH_DEVICE_ADDRESS + 3);
+    expect("new address of the device on port 4", device[3].address, XUH_DEVICE_ADDRESS + 4);
     expect("device back on port 4", device[3].vendorId, 0x3333);
     expect("no change after the clear", XUH_Hub_WaitForChange(&hub, 2 * MS, &ports), XUH_ERR_TIMEOUT);
     pattern_in(&child[3], "control IN from port 4 after it came back", 0x38, 8);
