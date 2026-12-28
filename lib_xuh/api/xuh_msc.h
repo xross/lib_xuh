@@ -16,7 +16,8 @@
  * XUH_Msc_Open() gives the device a FatFs physical drive, in XUH_Msc.drive:
  * the first one that is free, of the FF_VOLUMES that FatFs is configured
  * for (8 by default in lib_fatfs). The first device opened is thus drive 0,
- * and a device that is opened again with the same XUH_Msc keeps its drive.
+ * and a device that is opened again with the same XUH_Msc keeps its drive,
+ * unless an open of it failed in between.
  * When no drive is free the device gets the last drive, which the device
  * that had it then loses. The XUH_Msc must stay valid. lib_xuh does not call
  * FatFs: after a successful open the application calls f_mount() and uses

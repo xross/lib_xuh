@@ -32,10 +32,11 @@ enum {
 };
 
 #if XUH_MSC_FATFS
-/* In xuh_msc_fatfs.c: take the FatFs drive of a device away, and give a
- * drive to an open device. */
-void xuh_msc_fatfs_release(XUH_Msc *msc);
-void xuh_msc_fatfs_assign(XUH_Msc *msc);
+/* In xuh_msc_fatfs.c: take the FatFs drive of a device away, which returns
+ * that drive or -1, and give a drive to an open device: `drive` if it is not
+ * negative. */
+int xuh_msc_fatfs_release(XUH_Msc *msc);
+void xuh_msc_fatfs_assign(XUH_Msc *msc, int drive);
 #endif
 
 static void wait_ticks(unsigned ticks)
@@ -197,7 +198,8 @@ XUH_Status XUH_Msc_Open(XUH_Msc *msc, XUH_Host *host, const XUH_Device *device)
     uint8_t maxLun;
 
 #if XUH_MSC_FATFS
-    xuh_msc_fatfs_release(msc);
+    /* A device that is opened again keeps its drive */
+    int drive = xuh_msc_fatfs_release(msc);
 #endif
     memset(msc, 0, sizeof(*msc));
     int index = XUH_Device_FindInterface(device, XUH_MSC_CLASS, XUH_MSC_SUBCLASS_SCSI,
@@ -235,7 +237,7 @@ XUH_Status XUH_Msc_Open(XUH_Msc *msc, XUH_Host *host, const XUH_Device *device)
         msc->maxLun = maxLun;
     status = initialise_media(msc);
 #if XUH_MSC_FATFS
-    if (status == XUH_OK) xuh_msc_fatfs_assign(msc);
+    if (status == XUH_OK) xuh_msc_fatfs_assign(msc, drive);
 #endif
     XUH_Host_ReportActivity(host, status == XUH_OK ? XUH_ACTIVITY_IDLE : XUH_ACTIVITY_ERROR);
     return status;

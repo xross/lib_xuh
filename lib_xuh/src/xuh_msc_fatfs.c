@@ -17,19 +17,27 @@ static XUH_Msc *device_of(BYTE drive)
     return drive < FF_VOLUMES ? drives[drive] : NULL;
 }
 
-void xuh_msc_fatfs_release(XUH_Msc *msc)
+int xuh_msc_fatfs_release(XUH_Msc *msc)
 {
-    for (unsigned drive = 0; drive < FF_VOLUMES; drive++)
-        if (drives[drive] == msc) drives[drive] = NULL;
+    int released = -1;
+    for (int drive = 0; drive < FF_VOLUMES; drive++) {
+        if (drives[drive] == msc) {
+            drives[drive] = NULL;
+            released = drive;
+        }
+    }
+    return released;
 }
 
-/* The first free drive. When every drive has a device, the last drive: with
- * FatFs configured for one volume, drive 0 is then the device most recently
- * opened. */
-void xuh_msc_fatfs_assign(XUH_Msc *msc)
+/* The drive that the device had, if any. Otherwise the first free drive, or
+ * the last drive when every drive has a device: with FatFs configured for
+ * one volume, drive 0 is then the device most recently opened. */
+void xuh_msc_fatfs_assign(XUH_Msc *msc, int drive)
 {
-    unsigned drive = 0;
-    while (drive < FF_VOLUMES - 1 && drives[drive]) drive++;
+    if (drive < 0) {
+        drive = 0;
+        while (drive < FF_VOLUMES - 1 && drives[drive]) drive++;
+    }
     drives[drive] = msc;
     msc->drive = (uint8_t)drive;
 }
