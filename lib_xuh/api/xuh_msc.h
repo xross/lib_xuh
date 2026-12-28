@@ -12,10 +12,16 @@
  * FatFs: with XUH_MSC_FATFS set to 1 in the application's xuh_conf.h, and
  * lib_fatfs in the application's dependencies, lib_xuh defines the FatFs disk
  * functions (disk_initialize(), disk_status(), disk_read(), disk_write(),
- * disk_ioctl()) and get_fattime(), which returns a fixed date. Physical drive
- * 0 is then the device most recently opened with XUH_Msc_Open(), whose XUH_Msc
- * must stay valid. lib_xuh does not call FatFs: after a successful open the
- * application calls f_mount() and uses the volume. Writes fail with RES_WRPRT.
+ * disk_ioctl()) and get_fattime(), which returns a fixed date.
+ * XUH_Msc_Open() gives the device a FatFs physical drive, in XUH_Msc.drive:
+ * the first one that is free, of the FF_VOLUMES that FatFs is configured
+ * for (8 by default in lib_fatfs). The first device opened is thus drive 0,
+ * and a device that is opened again with the same XUH_Msc keeps its drive.
+ * When no drive is free the device gets the last drive, which the device
+ * that had it then loses. The XUH_Msc must stay valid. lib_xuh does not call
+ * FatFs: after a successful open the application calls f_mount() and uses
+ * the volume. Make all FatFs calls from one task, unless FatFs is configured
+ * for more (FF_FS_REENTRANT). Writes fail with RES_WRPRT.
  */
 #ifndef XUH_MSC_H_
 #define XUH_MSC_H_
@@ -32,13 +38,14 @@
 
 #ifndef __XC__
 
-/* An open mass storage device. Treat all but blockCount and blockSize as
- * private. */
+/* An open mass storage device. Treat all but blockCount, blockSize and drive
+ * as private. */
 typedef struct {
     XUH_Host *host;
     XUH_Ep bulkOut, bulkIn;
     uint8_t interfaceNumber;
     uint8_t maxLun;
+    uint8_t drive;       /* FatFs physical drive, with XUH_MSC_FATFS */
     uint32_t tag;
     uint32_t blockCount; /* Blocks on logical unit 0 */
     uint32_t blockSize;  /* Bytes in a block: XUH_MSC_BLOCK_BYTES */

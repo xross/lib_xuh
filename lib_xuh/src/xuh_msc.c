@@ -31,8 +31,12 @@ enum {
     MAX_READ_BLOCKS = 64
 };
 
-/* The open device, for the FatFs disk functions in xuh_msc_fatfs.c. */
-XUH_Msc *xuh_msc_open_device;
+#if XUH_MSC_FATFS
+/* In xuh_msc_fatfs.c: take the FatFs drive of a device away, and give a
+ * drive to an open device. */
+void xuh_msc_fatfs_release(XUH_Msc *msc);
+void xuh_msc_fatfs_assign(XUH_Msc *msc);
+#endif
 
 static void wait_ticks(unsigned ticks)
 {
@@ -192,8 +196,10 @@ XUH_Status XUH_Msc_Open(XUH_Msc *msc, XUH_Host *host, const XUH_Device *device)
     XUH_Status status;
     uint8_t maxLun;
 
+#if XUH_MSC_FATFS
+    xuh_msc_fatfs_release(msc);
+#endif
     memset(msc, 0, sizeof(*msc));
-    xuh_msc_open_device = NULL;
     int index = XUH_Device_FindInterface(device, XUH_MSC_CLASS, XUH_MSC_SUBCLASS_SCSI,
                                          XUH_MSC_PROTOCOL_BULK_ONLY);
     if (index < 0) return XUH_ERR_UNSUPPORTED;
@@ -228,7 +234,9 @@ XUH_Status XUH_Msc_Open(XUH_Msc *msc, XUH_Host *host, const XUH_Device *device)
                            interface->number, &maxLun, 1, NULL) == XUH_OK)
         msc->maxLun = maxLun;
     status = initialise_media(msc);
-    if (status == XUH_OK) xuh_msc_open_device = msc;
+#if XUH_MSC_FATFS
+    if (status == XUH_OK) xuh_msc_fatfs_assign(msc);
+#endif
     XUH_Host_ReportActivity(host, status == XUH_OK ? XUH_ACTIVITY_IDLE : XUH_ACTIVITY_ERROR);
     return status;
 }

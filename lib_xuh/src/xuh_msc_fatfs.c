@@ -2,17 +2,41 @@
 
 #if XUH_MSC_FATFS
 
+#include <stddef.h>
+
 #include "ff.h"
 #include "diskio.h"
 #include "xuh_msc.h"
 
-/* FatFs disk functions for physical drive 0: the device most recently opened
- * with XUH_Msc_Open(), which sets this. */
-extern XUH_Msc *xuh_msc_open_device;
+/* The open device of each FatFs physical drive, or NULL. XUH_Msc_Open()
+ * changes this through the two functions below. */
+static XUH_Msc *drives[FF_VOLUMES];
+
+static XUH_Msc *device_of(BYTE drive)
+{
+    return drive < FF_VOLUMES ? drives[drive] : NULL;
+}
+
+void xuh_msc_fatfs_release(XUH_Msc *msc)
+{
+    for (unsigned drive = 0; drive < FF_VOLUMES; drive++)
+        if (drives[drive] == msc) drives[drive] = NULL;
+}
+
+/* The first free drive. When every drive has a device, the last drive: with
+ * FatFs configured for one volume, drive 0 is then the device most recently
+ * opened. */
+void xuh_msc_fatfs_assign(XUH_Msc *msc)
+{
+    unsigned drive = 0;
+    while (drive < FF_VOLUMES - 1 && drives[drive]) drive++;
+    drives[drive] = msc;
+    msc->drive = (uint8_t)drive;
+}
 
 DSTATUS disk_status(BYTE drive)
 {
-    return drive == 0 && xuh_msc_open_device ? 0 : STA_NOINIT;
+    return device_of(drive) ? 0 : STA_NOINIT;
 }
 
 /* XUH_Msc_Open() has already brought the unit up. */
@@ -23,10 +47,11 @@ DSTATUS disk_initialize(BYTE drive)
 
 DRESULT disk_read(BYTE drive, BYTE *buffer, LBA_t sector, UINT count)
 {
-    if (drive != 0 || count == 0) return RES_PARERR;
-    if (!xuh_msc_open_device) return RES_NOTRDY;
-    return XUH_Msc_Read(xuh_msc_open_device, (uint32_t)sector, count, buffer) == XUH_OK
-               ? RES_OK : RES_ERROR;
+    XUH_Msc *msc = device_of(drive);
+
+    if (drive >= FF_VOLUMES || count == 0) return RES_PARERR;
+    if (!msc) return RES_NOTRDY;
+    return XUH_Msc_Read(msc, (uint32_t)sector, count, buffer) == XUH_OK ? RES_OK : RES_ERROR;
 }
 
 /* There is no SCSI WRITE implementation. Never report success. */
@@ -35,22 +60,24 @@ DRESULT disk_write(BYTE drive, const BYTE *buffer, LBA_t sector, UINT count)
     (void)buffer;
     (void)sector;
     (void)count;
-    return drive == 0 ? RES_WRPRT : RES_PARERR;
+    return drive < FF_VOLUMES ? RES_WRPRT : RES_PARERR;
 }
 
 DRESULT disk_ioctl(BYTE drive, BYTE command, void *buffer)
 {
-    if (drive != 0) return RES_PARERR;
-    if (!xuh_msc_open_device) return RES_NOTRDY;
+    XUH_Msc *msc = device_of(drive);
+
+    if (drive >= FF_VOLUMES) return RES_PARERR;
+    if (!msc) return RES_NOTRDY;
 
     switch (command) {
     case CTRL_SYNC:
         return RES_OK;
     case GET_SECTOR_COUNT:
-        *(LBA_t *)buffer = (LBA_t)xuh_msc_open_device->blockCount;
+        *(LBA_t *)buffer = (LBA_t)msc->blockCount;
         return RES_OK;
     case GET_SECTOR_SIZE:
-        *(WORD *)buffer = (WORD)xuh_msc_open_device->blockSize;
+        *(WORD *)buffer = (WORD)msc->blockSize;
         return RES_OK;
     case GET_BLOCK_SIZE:
         *(DWORD *)buffer = 1;

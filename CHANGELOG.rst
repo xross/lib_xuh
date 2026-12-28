@@ -45,6 +45,10 @@ UNRELEASED
   * CHANGED:   Only start-of-frame packets are sent for 20 ms after the reset
   * CHANGED:   Separated round-robin host scheduling and client notification
     from USB packet handling in the common I/O loop
+  * CHANGED:   The FatFs disk functions support one mass storage device for
+    each volume that FatFs is configured for (FF_VOLUMES). Each device that
+    XUH_Msc_Open() opens gets its own drive, in XUH_Msc.drive: the first is
+    drive 0, as before. A second device no longer replaces drive 0
   * CHANGED:   XUH_Manager() uses fast mode during each transaction
   * FIXED:     A high-speed IN packet whose length is 2 more than a multiple of
     4 could be returned 4 bytes too long

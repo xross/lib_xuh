@@ -368,10 +368,23 @@ To use FatFs, set ``XUH_MSC_FATFS`` to 1 in an application ``xuh_conf.h`` and ad
 
     #define XUH_MSC_FATFS 1
 
-``lib_xuh`` then provides the FatFs disk functions, and ``get_fattime()``, for
-the device most recently opened with ``XUH_Msc_Open()``, which is physical drive
-0. ``lib_xuh`` does not depend on, or call, FatFs: the application mounts and
+``lib_xuh`` then provides the FatFs disk functions, and ``get_fattime()``.
+``lib_xuh`` does not depend on, or call, FatFs: the application mounts and
 uses the volume.
+
+``XUH_Msc_Open()`` gives each device a FatFs physical drive, which it returns
+in ``XUH_Msc.drive``: the first drive that is free, of the ``FF_VOLUMES``
+drives that FatFs is configured for. When no drive is free, the device gets
+the last drive, and the device that had it loses it.
+
+The first device opened is drive 0, and an empty path prefix selects it, as
+in the example below. An application can open more devices, for example
+behind a hub, up to the number of volumes (``FF_VOLUMES`` is 8 by default in
+``lib_fatfs``), and mount each with its drive number (``"1:"``). A device that
+is opened again with the same ``XUH_Msc`` keeps its drive.
+
+By default ``lib_fatfs`` is not configured for use from more than one task
+(``FF_FS_REENTRANT``), so make all FatFs calls from one task.
 
 .. code-block:: c
 
