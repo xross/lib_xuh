@@ -112,11 +112,13 @@ control requests, ``XUH_Host_ClaimEndpoint()`` and the class drivers.
     XUH_Host hub_host, stick_host;
     XUH_Device hub, stick;
 
-    XUH_Host_WaitForDevice(&hub_host, &hub);
-    /* Give power to a port of the hub and reset it, with control requests
-     * to the hub, then wait the reset recovery time */
-    if (XUH_Host_EnumerateChild(&hub_host, &stick_host, &stick) == XUH_OK) {
-        /* XUH_Msc_Open(&msc, &stick_host, &stick) ... */
+    XUH_Host_Init(&hub_host, c_out[0], c_in[0], &c_out[1], n_out - 1, &c_in[1], n_in - 1);
+    if (XUH_Host_WaitForDevice(&hub_host, &hub) == XUH_OK) {
+        /* Give power to a port of the hub and reset it, with control
+         * requests to the hub, then wait the reset recovery time */
+        if (XUH_Host_EnumerateChild(&hub_host, &stick_host, &stick) == XUH_OK) {
+            /* XUH_Msc_Open(&msc, &stick_host, &stick) ... */
+        }
     }
 
 The devices on a bus share the channel slots given to ``XUH_Host_Init()``:
