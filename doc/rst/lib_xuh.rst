@@ -158,8 +158,9 @@ and enumerates it with ``XUH_Host_EnumerateChild()``:
     XUH_Device hub_device, device;
     XUH_Hub hub;
 
-    XUH_Host_WaitForDevice(&host, &hub_device);
-    if (XUH_Hub_Open(&hub, &host, &hub_device) == XUH_OK) {
+    XUH_Host_Init(&host, c_out[0], c_in[0], &c_out[1], n_out - 1, &c_in[1], n_in - 1);
+    if (XUH_Host_WaitForDevice(&host, &hub_device) == XUH_OK &&
+        XUH_Hub_Open(&hub, &host, &hub_device) == XUH_OK) {
         for (unsigned port = 1; port <= hub.portCount; port++) {
             XUH_Status status = XUH_Hub_EnumeratePort(&hub, port, &child[port - 1], &device);
             if (status == XUH_OK) {
