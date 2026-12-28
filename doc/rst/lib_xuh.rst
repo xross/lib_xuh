@@ -670,14 +670,14 @@ The output has this form, here for a four-port hub with three memory sticks::
     Port 4: 0951:1666, address 6, up to 498 mA, mass storage: 15364416 blocks of 512 bytes
     The hub and its devices can take up to 798 mA
     Reads of 4096 KiB, 32768 bytes at a time, one device at a time:
-      Port 2:   324 ms = 12641 KiB/s, checksum 0x4405f7ba
-      Port 3:   258 ms = 15875 KiB/s, checksum 0xecfb81bd
-      Port 4:   161 ms = 25440 KiB/s, checksum 0x8784e008
+      Port 2:   325 ms = 12603 KiB/s, checksum 0x64c2d1fb
+      Port 3:   258 ms = 15875 KiB/s, checksum 0x4cf0005d
+      Port 4:   162 ms = 25283 KiB/s, checksum 0x4c1a0590
     The same reads from all devices at the same time:
-      Port 2:   304 ms = 13473 KiB/s, checksum 0x4405f7ba: same data
-      Port 3:   349 ms = 11736 KiB/s, checksum 0xecfb81bd: same data
-      Port 4:   298 ms = 13744 KiB/s, checksum 0x8784e008: same data
-      Total: 12288 KiB in 427 ms = 28777 KiB/s
+      Port 2:   310 ms = 13212 KiB/s, checksum 0x64c2d1fb: same data
+      Port 3:   363 ms = 11283 KiB/s, checksum 0x4cf0005d: same data
+      Port 4:   304 ms = 13473 KiB/s, checksum 0x4c1a0590: same data
+      Total: 12288 KiB in 424 ms = 28981 KiB/s
     PASS: every device gave the same data both times
     Done
 

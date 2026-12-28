@@ -24,6 +24,7 @@ typedef struct {
     /* Of the last read_device() */
     XUH_Status status;
     unsigned checksum, milliseconds, kibibytes;
+    unsigned long long elapsed; /* Ticks from the start to the end of the read */
     /* Whole blocks are received straight into this, so it must be word aligned */
     uint32_t buffer[READ_BLOCKS * XUH_MSC_BLOCK_BYTES / 4];
 } Storage;
@@ -31,24 +32,33 @@ typedef struct {
 static Storage storage[MAX_DEVICES];
 static unsigned storageCount;
 
-/* Read the start of a device, and make a checksum of the data. The reference
- * time wraps every 42.9 seconds: sum the time of each command. */
+/* Read the start of a device, and make a checksum of the data: FNV-1a, of
+ * words and not bytes, so that it changes with the order of the data. The
+ * reference time wraps every 42.9 seconds: sum the time of each command,
+ * and the time of each pass of the loop for the elapsed time. */
 static void read_device(Storage *s)
 {
     unsigned total = TEST_BYTES / XUH_MSC_BLOCK_BYTES;
     unsigned long long ticks = 0;
     unsigned done = 0;
+    unsigned last = get_reference_time();
 
     if (total > s->msc.blockCount) total = s->msc.blockCount;
     total -= total % READ_BLOCKS;
-    s->checksum = 0;
+    s->checksum = 2166136261u;
     s->status = XUH_OK;
-    for (; done < total && s->status == XUH_OK; done += READ_BLOCKS) {
+    s->elapsed = 0;
+    while (done < total) {
         unsigned start = get_reference_time();
         s->status = XUH_Msc_Read(&s->msc, done, READ_BLOCKS, (uint8_t *)s->buffer);
         ticks += get_reference_time() - start;
+        if (s->status != XUH_OK) break;
+        done += READ_BLOCKS;
         for (unsigned i = 0; i < sizeof(s->buffer) / sizeof(s->buffer[0]); i++)
-            s->checksum = ((s->checksum << 1) | (s->checksum >> 31)) ^ s->buffer[i];
+            s->checksum = (s->checksum ^ s->buffer[i]) * 16777619u;
+        unsigned now = get_reference_time();
+        s->elapsed += now - last;
+        last = now;
     }
     s->milliseconds = (unsigned)(ticks / TICKS_PER_MS);
     s->kibibytes = done * XUH_MSC_BLOCK_BYTES / 1024;
@@ -78,19 +88,22 @@ static void read_alone_then_together(void)
         Storage *s = &storage[i];
         read_device(s);
         alone[i] = s->checksum;
-        if (s->status != XUH_OK)
+        if (s->status != XUH_OK) {
             printf("  Port %u: read failed, status %d\n", s->port, s->status);
-        else
+            failed = 1;
+        } else {
             printf("  Port %u: %5u ms = %5u KiB/s, checksum 0x%08x\n", s->port, s->milliseconds,
                    rate(s), s->checksum);
+        }
     }
 
+    /* The tasks start together: the time for all is that of the longest */
     printf("The same reads from all devices at the same time:\n");
-    unsigned start = get_reference_time();
     PAR_JOBS(PJOB(read_task, (0)), PJOB(read_task, (1)), PJOB(read_task, (2)), PJOB(read_task, (3)));
-    unsigned milliseconds = (get_reference_time() - start) / TICKS_PER_MS;
+    unsigned long long elapsed = 0;
     for (unsigned i = 0; i < storageCount; i++) {
         Storage *s = &storage[i];
+        if (s->elapsed > elapsed) elapsed = s->elapsed;
         if (s->status != XUH_OK) {
             printf("  Port %u: read failed, status %d\n", s->port, s->status);
             failed = 1;
@@ -101,6 +114,7 @@ static void read_alone_then_together(void)
             kibibytes += s->kibibytes;
         }
     }
+    unsigned milliseconds = (unsigned)(elapsed / TICKS_PER_MS);
     printf("  Total: %u KiB in %u ms = %u KiB/s\n", kibibytes, milliseconds,
            milliseconds ? kibibytes * 1000 / milliseconds : 0);
     printf(failed ? "FAIL: a device gave an error or different data\n"
