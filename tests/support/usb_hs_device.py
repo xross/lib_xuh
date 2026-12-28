@@ -25,10 +25,12 @@ class HighSpeedDevice(FullSpeedDevice):
         self.data_gaps = []     # End of a token to the host's data packet
         self.tokens = []        # (microframe index, offset from SOF in ns)
         self.packet_end = 0     # Of the last packet in either direction
+        self.gap = 0            # From that end to the start of the last host packet
 
     def receive(self, timeout_us=250, max_bytes=1024):
         self.until(lambda: self.xsi.sample_port_pins(self.txv) == 1, timeout_us, "host packet")
         start = self.xsi.get_time()
+        self.gap = start - self.packet_end
         packet = BulkInDevice.receive(self, timeout_us, max_bytes)
         if packet[0] == SOF:
             self.sof_starts.append(start)

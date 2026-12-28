@@ -10,8 +10,12 @@ in progress: the devices share the host's control slots.
 The bus runs until a device gets the vendor request REQUEST_DONE.
 
 Hub is a device with downstream ports. A device on a port comes onto the bus,
-at address 0, when the host has reset the port.
+at address 0, when the host has reset the port. A full-speed device is then
+behind the transaction translator of the hub: the host reaches it only with
+split transactions, which Bus.split() answers.
 """
+import sys
+
 from .usb_fs_device import DATA1, FS_PER_NS, NAK, OUT, SETUP, STALL
 from .usb_hs_device import HighSpeedDevice
 from .usb_packets import ACK, DATA0, IN, SOF, crc5, data_packet, token
@@ -23,6 +27,7 @@ VENDOR_IN, VENDOR_OUT = 0xc0, 0x40
 REQUEST_PATTERN = 1     # Vendor IN: wLength bytes that count up from the low byte of wValue
 REQUEST_STORE = 2       # Vendor OUT: the data stage is kept in Device.stored
 REQUEST_UNPLUG = 3      # Vendor OUT to a Hub, no data: take the device off port wValue
+REQUEST_QUEUE = 4       # Vendor OUT: the data stage is a packet for IN endpoint wValue
 REQUEST_PLUG = 5        # Vendor OUT to a Hub, no data: put the spare device on port wValue
 REQUEST_DONE = 0xff     # Vendor OUT, no data: the bus model stops
 
@@ -34,6 +39,8 @@ PORT_ENABLE, PORT_RESET, PORT_POWER, C_PORT_CONNECTION = 1, 4, 8, 16
 STATUS_CONNECTION, STATUS_ENABLE, STATUS_RESET = 0x0001, 0x0002, 0x0010
 STATUS_POWER, STATUS_LOW_SPEED, STATUS_HIGH_SPEED = 0x0100, 0x0200, 0x0400
 CHANGE_CONNECTION, CHANGE_RESET = 0x0001, 0x0010
+
+SPLIT, NYET = 0x78, 0x96
 
 
 def device_descriptor(vendor, product, device_class=0, protocol=0, max_packet_0=64):
@@ -72,6 +79,9 @@ class Device:
         self.received = {}      # OUT endpoint number: payloads
         self.to_send = {}       # IN endpoint number: payloads not yet sent
         self.toggles = {}       # Endpoint address: next data PID
+        self.refuse = {}        # Endpoint address: transactions to answer NAK first (-1: all)
+        self.stalled = set()    # Endpoint addresses that answer STALL
+        self.tt = None          # The Hub whose transaction translator the device is behind
         self.no_halt = set()    # Endpoint addresses for which ClearFeature(ENDPOINT_HALT) gets STALL
         self.new_address = None
         self.deaf = False       # The device gives no answer
@@ -107,6 +117,9 @@ class Device:
         if request_type == VENDOR_OUT and request == REQUEST_STORE:
             self.stored.append(data)
             return b""
+        if request_type == VENDOR_OUT and request == REQUEST_QUEUE:
+            self.to_send.setdefault(value, []).append(data)
+            return b""
         if request_type == VENDOR_OUT and request == REQUEST_DONE:
             return b""
         return None
@@ -133,8 +146,13 @@ class Hub(Device):
     which the device gives no answer (-1: all). Endpoint 1 is the status
     change endpoint. The first read of the
     port status after a port reset shows the reset in progress, and the
-    second shows it complete. A device that is not high speed gets no address:
-    the model has no split transactions."""
+    second shows it complete. A full-speed device is then behind the
+    transaction translator. A low-speed device gets no address.
+
+    The translator keeps the result of each start-split until a
+    complete-split collects it. It answers NYET to a complete-split that
+    comes sooner than `transaction_ns` after the start-split: the time that
+    the transaction takes on the full-speed side."""
 
     def __init__(self, name, descriptor, configuration, ports, power_good=1, leaves_in_reset=(),
                  spares=None, deaf=None, late=()):
@@ -159,6 +177,11 @@ class Hub(Device):
         self.reset_reads = [0] * len(ports)
         self.stall_reset_read = set()   # Port numbers: STALL to the first status read in a port reset
         self.features = []      # ("set" or "clear", feature, port) of each request
+        self.results = {}       # (port, token): [result, time of the start-split]
+        self.transaction_ns = 60_000
+        self.busy = 0           # Start-splits to answer NAK first
+        self.corrupt = 0        # Data packets of a complete-split to send with a bad CRC first
+        self.starts = self.nyets = 0
         self.hub_descriptor = bytes((9, DESC_HUB, len(ports), 0x09, 0x00, power_good, 100, 0x00, 0xff))
 
     def in_data(self, endpoint):
@@ -212,7 +235,8 @@ class Hub(Device):
                     speed = {"high": STATUS_HIGH_SPEED, "full": 0, "low": STATUS_LOW_SPEED}[device.speed]
                     self.status[port] = STATUS_POWER | STATUS_CONNECTION | STATUS_ENABLE | speed
                     self.change[port] |= CHANGE_RESET
-                    device.address = 0 if device.speed == "high" else None
+                    device.address = None if device.speed == "low" else 0
+                    device.tt = self if device.speed == "full" else None
                     left = self.deaf_resets.get(index, 0)
                     device.deaf = left != 0
                     self.deaf_resets[index] = left - (left > 0)
@@ -263,6 +287,9 @@ class Hub(Device):
 
 class Bus(HighSpeedDevice):
     idle_sofs = 400     # 50 ms with no transaction ends the test
+    # A host follows its own packet after 88 to 192 bit times. The model
+    # sees the packets at the edges of the 60 MHz clock.
+    split_gap_ns = (150, 400)
 
     def __init__(self, clock, devices):
         super().__init__(clock, address=None, script=[])
@@ -271,6 +298,7 @@ class Bus(HighSpeedDevice):
             device.time = lambda: self.xsi.get_time()
         self.transfer = None    # The control transfer in progress
         self.done = False
+        self.split_gaps = []    # From each SPLIT token to the token after it, in ns
 
     def next_token(self):
         for _ in range(self.idle_sofs):
@@ -283,7 +311,8 @@ class Bus(HighSpeedDevice):
         raise AssertionError(f"No transaction in {self.idle_sofs} microframes")
 
     def at(self, address):
-        found = [device for device in self.devices if device.address == address]
+        """The device that a token on the high-speed bus reaches"""
+        found = [device for device in self.devices if device.address == address and device.tt is None]
         assert len(found) == 1, f"Token for address {address}, which {len(found)} devices have"
         return found[0]
 
@@ -297,38 +326,124 @@ class Bus(HighSpeedDevice):
         reply = self.receive(timeout_us=10)
         assert reply == bytes((ACK,)), f"{what}: no ACK: {reply.hex()}"
 
+    @staticmethod
+    def parse_token(packet):
+        assert len(packet) == 3, f"Packet {packet.hex()} where a token must be"
+        pid = packet[0]
+        value = packet[1] | (packet[2] << 8)
+        address, endpoint = value & 0x7f, (value >> 7) & 0x0f
+        assert pid in (SETUP, IN, OUT) and packet == token(pid, address, endpoint), \
+            f"Malformed token {packet.hex()}"
+        return pid, address, endpoint
+
+    def receive_data(self, what):
+        """The (PID, payload) of the data packet of an OUT or SETUP"""
+        packet = self.receive(timeout_us=10)
+        assert packet[0] in (DATA0, DATA1) and packet == data_packet(packet[0], packet[1:-2]), \
+            f"{what}: data {packet.hex()}"
+        return packet[0], packet[1:-2]
+
     def run_script(self):
         while not self.done:
             packet = self.next_token()
-            pid = packet[0]
-            value = packet[1] | (packet[2] << 8)
-            address, endpoint = value & 0x7f, (value >> 7) & 0x0f
-            assert pid in (SETUP, IN, OUT) and packet == token(pid, address, endpoint), \
-                f"Malformed token {packet.hex()}"
+            if packet[0] == SPLIT:
+                self.split(packet)
+                continue
+            pid, address, endpoint = self.parse_token(packet)
             device = self.at(address)
             if device.deaf:
                 if pid != IN:
                     self.receive(timeout_us=10)     # Its data packet
                 continue
-            if endpoint == 0:
-                self.control_token(device, pid)
+            if pid == IN:
+                result = self.transact(device, pid, endpoint, None)
+                if isinstance(result, tuple):
+                    self.send(data_packet(*result))
+                    self.expect_ack(f"{device.name} IN {endpoint}")
+                else:
+                    self.handshake(result)
             else:
-                assert pid != SETUP, f"SETUP to endpoint {endpoint} of {device.name}"
-                self.data_token(device, pid, endpoint)
+                data = self.receive_data(f"{device.name} endpoint {endpoint}")
+                self.handshake(self.transact(device, pid, endpoint, data))
         assert self.transfer is None, "The bus stopped in a control transfer"
 
-    # Control transfers
+    def check_timing(self):
+        super().check_timing()
+        if self.split_gaps:
+            low, high = min(self.split_gaps), max(self.split_gaps)
+            print(f"Token after a SPLIT token: {low:.0f} to {high:.0f} ns", file=sys.stderr)
+            assert self.split_gap_ns[0] <= low and high <= self.split_gap_ns[1], \
+                f"Token {low:.0f} to {high:.0f} ns after a SPLIT token"
 
-    def control_token(self, device, pid):
+    # Split transactions
+
+    def split(self, packet):
+        assert len(packet) == 4, f"Malformed SPLIT token {packet.hex()}"
+        fields = packet[1] | (packet[2] << 8) | (packet[3] << 16)
+        value = fields & 0x7ffff
+        assert fields >> 19 == crc5(value, 19), f"Incorrect CRC5 of the SPLIT token {packet.hex()}"
+        hub = self.at(value & 0x7f)
+        complete, port = (value >> 7) & 1, (value >> 8) & 0x7f
+        assert isinstance(hub, Hub), f"SPLIT token for {hub.name}, which is not a hub"
+        following = self.receive(timeout_us=2)
+        self.split_gaps.append(self.gap / FS_PER_NS)
+        pid, address, endpoint = self.parse_token(following)
+        device = hub.ports[port - 1] if 1 <= port <= len(hub.ports) else None
+        assert device is not None and device.tt is hub and device.address == address, \
+            f"Split transaction to port {port} of {hub.name} for address {address}"
+        assert not (value >> 15) & 3, f"Speed and end bits of the SPLIT token {packet.hex()}"
+        assert value >> 17 == (2 if endpoint else 0), \
+            f"Endpoint type {value >> 17} in the SPLIT token for endpoint {endpoint}"
+        key = (port, following)
+        if not complete:
+            data = None if pid == IN else self.receive_data(f"start-split to {device.name}")
+            if hub.busy:
+                hub.busy -= 1
+                self.handshake(NAK)
+                return
+            assert key not in hub.results, f"Start-split to {device.name} with a result not collected"
+            # The hub tries a device that gives no answer three times, and
+            # then has STALL as the result
+            result = STALL if device.deaf else self.transact(device, pid, endpoint, data)
+            hub.results[key] = [result, self.xsi.get_time()]
+            hub.starts += 1
+            self.handshake(ACK)
+            return
+        assert key in hub.results, f"Complete-split to {device.name} with no start-split"
+        result, started = hub.results[key]
+        if (self.xsi.get_time() - started) / FS_PER_NS < hub.transaction_ns:
+            hub.nyets += 1
+            self.handshake(NYET)
+            return
+        if not isinstance(result, tuple):
+            self.handshake(result)
+        elif hub.corrupt:
+            # The hub keeps the data: the host makes the complete-split again
+            hub.corrupt -= 1
+            packet = data_packet(*result)
+            self.send(packet[:-1] + bytes((packet[-1] ^ 0xff,)))
+            return
+        else:
+            self.send(data_packet(*result))     # The host sends no handshake
+        del hub.results[key]
+
+    # One transaction with a device, without the bus. `data` is the (PID,
+    # payload) of an OUT or SETUP. The result is a handshake PID, or the
+    # (PID, payload) of the data packet that answers an IN.
+
+    def transact(self, device, pid, endpoint, data):
+        if endpoint == 0:
+            return self.control_transaction(device, pid, data)
+        assert pid != SETUP, f"SETUP to endpoint {endpoint} of {device.name}"
+        return self.data_transaction(device, pid, endpoint, data)
+
+    def control_transaction(self, device, pid, data):
         transfer = self.transfer
         if pid == SETUP:
             assert transfer is None, \
                 f"SETUP to {device.name} in a control transfer to {transfer and transfer['device'].name}"
-            packet = self.receive(timeout_us=10)
-            assert packet[0] == DATA0 and len(packet) == 11 and packet == data_packet(DATA0, packet[1:9]), \
-                f"SETUP data {packet.hex()}"
-            self.handshake(ACK)
-            setup = packet[1:9]
+            assert data[0] == DATA0 and len(data[1]) == 8, f"SETUP data {data[1].hex()}"
+            setup = data[1]
             request = (setup[0], setup[1], setup[2] | (setup[3] << 8), setup[4] | (setup[5] << 8),
                        setup[6] | (setup[7] << 8))
             device.requests.append(request)
@@ -337,48 +452,42 @@ class Bus(HighSpeedDevice):
             if request[0] & 0x80 or not request[4]:
                 transfer["reply"] = device.control(*request, b"")
             transfer["stage"] = "status-in" if not request[4] else "in" if request[0] & 0x80 else "out"
-            return
+            return ACK
         assert transfer is not None and transfer["device"] is device, \
             f"Control token for {device.name} with no control transfer to it"
         request, stage = transfer["request"], transfer["stage"]
         if pid == IN:
             assert stage in ("in", "status-in"), f"{device.name}: IN token in the {stage} stage"
             if transfer["reply"] is None:
-                self.handshake(STALL)
                 self.transfer = None
-                return
+                return STALL
             if stage == "status-in":
-                self.send(data_packet(DATA1, b""))
-                self.expect_ack(f"{device.name} status")
                 self.finish()
-                return
+                return DATA1, b""
             sent = len(transfer["data"])
             chunk = transfer["reply"][sent:sent + device.max_packet_0]
-            self.send(data_packet(transfer["pid"], chunk))
-            self.expect_ack(f"{device.name} control data")
+            result = transfer["pid"], chunk
             transfer["pid"] = DATA0 if transfer["pid"] == DATA1 else DATA1
             transfer["data"] += chunk
             if len(chunk) < device.max_packet_0 or len(transfer["data"]) == request[4]:
                 transfer["stage"] = "status-out"
-        else:
-            assert stage in ("out", "status-out"), f"{device.name}: OUT token in the {stage} stage"
-            packet = self.receive(timeout_us=10)
-            if stage == "status-out":
-                assert packet == data_packet(DATA1, b""), f"{device.name}: status {packet.hex()}"
-                self.handshake(ACK)
-                self.finish()
-                return
-            assert packet == data_packet(transfer["pid"], packet[1:-2]), f"{device.name}: data {packet.hex()}"
-            # Whole packets of the device's control packet size, then the rest
-            remaining = request[4] - len(transfer["data"])
-            assert len(packet) - 3 == min(remaining, device.max_packet_0), \
-                f"{device.name}: control OUT packet of {len(packet) - 3} bytes, {remaining} to come"
-            self.handshake(ACK)
-            transfer["pid"] = DATA0 if transfer["pid"] == DATA1 else DATA1
-            transfer["data"] += packet[1:-2]
-            if len(transfer["data"]) == request[4]:
-                transfer["reply"] = device.control(*request, transfer["data"])
-                transfer["stage"] = "status-in"
+            return result
+        assert stage in ("out", "status-out"), f"{device.name}: OUT token in the {stage} stage"
+        if stage == "status-out":
+            assert data == (DATA1, b""), f"{device.name}: status {data[1].hex()}"
+            self.finish()
+            return ACK
+        assert data[0] == transfer["pid"], f"{device.name}: control data PID {data[0]:02x}"
+        # Whole packets of the device's control packet size, then the rest
+        remaining = request[4] - len(transfer["data"])
+        assert len(data[1]) == min(remaining, device.max_packet_0), \
+            f"{device.name}: control OUT packet of {len(data[1])} bytes, {remaining} to come"
+        transfer["pid"] = DATA0 if transfer["pid"] == DATA1 else DATA1
+        transfer["data"] += data[1]
+        if len(transfer["data"]) == request[4]:
+            transfer["reply"] = device.control(*request, transfer["data"])
+            transfer["stage"] = "status-in"
+        return ACK
 
     def finish(self):
         device, request = self.transfer["device"], self.transfer["request"]
@@ -389,22 +498,21 @@ class Bus(HighSpeedDevice):
             self.done = True
         self.control_complete(device, request)
 
-    # Bulk and interrupt transfers
-
-    def data_token(self, device, pid, endpoint):
+    def data_transaction(self, device, pid, endpoint, data):
         key = endpoint | (0x80 if pid == IN else 0)
+        if key in device.stalled:
+            return STALL
+        if device.refuse.get(key):
+            device.refuse[key] -= device.refuse[key] > 0
+            return NAK
         toggle = device.toggles.get(key, DATA0)
         if pid == IN:
             payload = device.in_data(endpoint)
             if payload is None:
-                self.handshake(NAK)
-                return
-            self.send(data_packet(toggle, payload))
-            self.expect_ack(f"{device.name} IN {endpoint}")
-        else:
-            packet = self.receive(timeout_us=10)
-            assert packet == data_packet(toggle, packet[1:-2]), \
-                f"{device.name} OUT {endpoint}: data {packet.hex()}"
-            self.handshake(ACK)
-            device.received.setdefault(endpoint, []).append(packet[1:-2])
+                return NAK
+            device.toggles[key] = DATA0 if toggle == DATA1 else DATA1
+            return toggle, payload
+        assert data[0] == toggle, f"{device.name} OUT {endpoint}: data PID {data[0]:02x}"
+        device.received.setdefault(endpoint, []).append(data[1])
         device.toggles[key] = DATA0 if toggle == DATA1 else DATA1
+        return ACK

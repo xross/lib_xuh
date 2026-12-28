@@ -158,6 +158,16 @@ ISO IN. It also checks that the slot works afterwards, and that a request that
 comes after the transfer completed changes neither that result nor the next
 transfer.
 
+``test_split`` makes control and bulk transfers with split transactions to a
+full-speed device behind the hub of ``support/usb_bus.py``, whose model of a
+transaction translator keeps the result of each start-split until a
+complete-split collects it. The peer checks each SPLIT token and the gap to
+the token after it, that the host sends no handshake for the data of a
+complete-split, and that no result stays in the hub. The test has start-splits
+that the hub refuses, packets that the device refuses, a complete-split that
+comes before the hub has the result, data with a bad CRC, a STALL, transfers
+to a high-speed device meanwhile, and a cancelled transfer.
+
 ``test_slots`` runs at both speeds. The peer refuses every packet of a transfer
 on one slot, and checks that transfers on the last OUT and IN slots still get
 their turn. It checks the reset recovery period (shortened to 1 ms in this

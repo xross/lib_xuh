@@ -18,9 +18,10 @@ def crc16(data):
     return crc ^ 0xffff
 
 
-def crc5(value):
+def crc5(value, bits=11):
+    """Of the 11 bits of a token, or the 19 bits of a SPLIT token"""
     crc = 0x1f
-    for _ in range(11):
+    for _ in range(bits):
         crc = (crc >> 1) ^ 0x14 if (value ^ crc) & 1 else crc >> 1
         value >>= 1
     return crc ^ 0x1f
