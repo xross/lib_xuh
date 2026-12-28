@@ -119,6 +119,13 @@ void check_host_child(chanend c_out[3], chanend c_in[3])
     expect("claim OUT of child B", XUH_Host_ClaimEndpoint(&child_b, 0x02, &b_out), XUH_OK);
     expect("claim with no free slot", XUH_Host_ClaimEndpoint(&child_b, 0x81, &none),
            XUH_ERR_NO_RESOURCE);
+    /* A slot that one device gives back can go to another */
+    expect("release a slot that is not claimed", XUH_Host_ReleaseEndpoint(&child_b, 0), XUH_ERR_PROTOCOL);
+    expect("release IN of child A", XUH_Host_ReleaseEndpoint(&child_a, a_in), XUH_OK);
+    expect("release it again", XUH_Host_ReleaseEndpoint(&child_a, a_in), XUH_ERR_PROTOCOL);
+    expect("claim it for child B", XUH_Host_ClaimEndpoint(&child_b, 0x81, &none), XUH_OK);
+    expect("give it back", XUH_Host_ReleaseEndpoint(&child_b, none), XUH_OK);
+    expect("claim IN of child A again", XUH_Host_ClaimEndpoint(&child_a, 0x82, &a_in), XUH_OK);
     bulk_out(a_out, "OUT to child A", 0x60);
     bulk_out(b_out, "OUT to child B", 0x70);
     bulk_in(first_in, "IN from the first device", 1, 0x02);
