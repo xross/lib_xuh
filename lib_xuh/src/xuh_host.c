@@ -1,5 +1,6 @@
 #include <string.h>
 #include <xcore/hwtimer.h>
+#include <xcore/lock.h>
 
 #include "xuh_host.h"
 
@@ -22,8 +23,9 @@ enum {
 
     EP0_PACKET_MAX = 64,
 
+    LAST_ADDRESS = 127,
+
     /* Reference clock ticks (100 MHz) */
-    ATTACH_SETTLE_TICKS = 30000000, /* 300 ms */
     SET_ADDRESS_RECOVERY_TICKS = 200000 /* 2 ms */
 };
 
@@ -50,6 +52,35 @@ static void compose_setup(uint8_t setup[8], unsigned requestType, unsigned reque
     setup[5] = (uint8_t)(index >> 8);
     setup[6] = (uint8_t)length;
     setup[7] = (uint8_t)(length >> 8);
+}
+
+/* The context that has the channel slots, the lock and the next address */
+static XUH_Host *bus_of(XUH_Host *host)
+{
+    return host->bus ? host->bus : host;
+}
+
+/* While one device uses the slots there is no lock, and the control slots
+ * have the default device address. With more devices, a control transfer has
+ * the control slots for its three stages, and gives them its device address. */
+static XUH_Status control_begin(XUH_Host *host)
+{
+    XUH_Host *bus = bus_of(host);
+    if (!bus->lock) return XUH_OK;
+    lock_acquire(bus->lock);
+    if (XUH_BindSlot(bus->ep0Out, host->address, 0x00) ||
+        XUH_BindSlot(bus->ep0In, host->address, XUH_DIR_IN)) {
+        lock_release(bus->lock);
+        return XUH_ERR_IO;
+    }
+    return XUH_OK;
+}
+
+static XUH_Status control_end(XUH_Host *host, XUH_Status status)
+{
+    XUH_Host *bus = bus_of(host);
+    if (bus->lock) lock_release(bus->lock);
+    return status;
 }
 
 void XUH_Host_Init(XUH_Host *host, chanend c_ep0_out, chanend c_ep0_in,
@@ -86,10 +117,11 @@ XUH_Status XUH_Host_TransferStatus(int result)
     }
 }
 
-XUH_Status XUH_Host_ControlIn(XUH_Host *host, unsigned requestType, unsigned request,
-                              unsigned value, unsigned index,
-                              uint8_t *buffer, unsigned length, unsigned *received)
+static XUH_Status control_in(XUH_Host *host, unsigned requestType, unsigned request,
+                             unsigned value, unsigned index,
+                             uint8_t *buffer, unsigned length, unsigned *received)
 {
+    XUH_Host *bus = bus_of(host);
     uint8_t setup[8] XUH_WORD_ALIGNED;
     /* The transport stores whole received words, so a packet can run a few
      * bytes past its payload. Receive here and copy only the payload out. */
@@ -97,14 +129,13 @@ XUH_Status XUH_Host_ControlIn(XUH_Host *host, unsigned requestType, unsigned req
     unsigned total = 0;
     int result;
 
-    if (received) *received = 0;
     compose_setup(setup, requestType, request, value, index, length);
-    result = XUH_SetupTransfer(host->ep0Out, setup);
+    result = XUH_SetupTransfer(bus->ep0Out, setup);
     if (result < 0) return XUH_Host_TransferStatus(result);
 
     /* Data stage: packets until the requested length or a short packet. */
     while (total < length) {
-        int count = XUH_InTransfer(host->ep0In, packet);
+        int count = XUH_InTransfer(bus->ep0In, packet);
         if (count < 0) return XUH_Host_TransferStatus(count);
         if ((unsigned)count > host->maxPacketSize0) return XUH_ERR_IO;
         unsigned copy = (unsigned)count < length - total ? (unsigned)count : length - total;
@@ -114,16 +145,28 @@ XUH_Status XUH_Host_ControlIn(XUH_Host *host, unsigned requestType, unsigned req
     }
 
     /* Status stage: zero-length OUT */
-    result = XUH_OutTransfer(host->ep0Out, setup, 0);
+    result = XUH_OutTransfer(bus->ep0Out, setup, 0);
     if (result < 0) return XUH_Host_TransferStatus(result);
     if (received) *received = total;
     return XUH_OK;
 }
 
-XUH_Status XUH_Host_ControlOut(XUH_Host *host, unsigned requestType, unsigned request,
-                               unsigned value, unsigned index,
-                               const uint8_t *buffer, unsigned length)
+XUH_Status XUH_Host_ControlIn(XUH_Host *host, unsigned requestType, unsigned request,
+                              unsigned value, unsigned index,
+                              uint8_t *buffer, unsigned length, unsigned *received)
 {
+    if (received) *received = 0;
+    XUH_Status status = control_begin(host);
+    if (status != XUH_OK) return status;
+    return control_end(host, control_in(host, requestType, request, value, index,
+                                        buffer, length, received));
+}
+
+static XUH_Status control_out(XUH_Host *host, unsigned requestType, unsigned request,
+                              unsigned value, unsigned index,
+                              const uint8_t *buffer, unsigned length)
+{
+    XUH_Host *bus = bus_of(host);
     uint8_t setup[8] XUH_WORD_ALIGNED;
     /* Sent from here, as the transport needs a word-aligned buffer. Also
      * receives the status stage. */
@@ -131,9 +174,8 @@ XUH_Status XUH_Host_ControlOut(XUH_Host *host, unsigned requestType, unsigned re
     unsigned sent = 0;
     int result;
 
-    if (requestType & XUH_DIR_IN) return XUH_ERR_PROTOCOL;
     compose_setup(setup, requestType, request, value, index, length);
-    result = XUH_SetupTransfer(host->ep0Out, setup);
+    result = XUH_SetupTransfer(bus->ep0Out, setup);
     if (result < 0) return XUH_Host_TransferStatus(result);
 
     /* Data stage: wLength is known, so no zero-length packet follows a
@@ -142,46 +184,79 @@ XUH_Status XUH_Host_ControlOut(XUH_Host *host, unsigned requestType, unsigned re
         unsigned count = length - sent < host->maxPacketSize0 ? length - sent
                                                               : host->maxPacketSize0;
         memcpy(packet, buffer + sent, count);
-        result = XUH_OutTransfer(host->ep0Out, packet, count);
+        result = XUH_OutTransfer(bus->ep0Out, packet, count);
         if (result < 0) return XUH_Host_TransferStatus(result);
         sent += count;
     }
 
     /* Status stage: zero-length IN */
-    result = XUH_InTransfer(host->ep0In, packet);
+    result = XUH_InTransfer(bus->ep0In, packet);
+    return result < 0 ? XUH_Host_TransferStatus(result) : XUH_OK;
+}
+
+XUH_Status XUH_Host_ControlOut(XUH_Host *host, unsigned requestType, unsigned request,
+                               unsigned value, unsigned index,
+                               const uint8_t *buffer, unsigned length)
+{
+    if (requestType & XUH_DIR_IN) return XUH_ERR_PROTOCOL;
+    XUH_Status status = control_begin(host);
+    if (status != XUH_OK) return status;
+    return control_end(host, control_out(host, requestType, request, value, index,
+                                         buffer, length));
+}
+
+static XUH_Status control_no_data(XUH_Host *host, unsigned requestType, unsigned request,
+                                  unsigned value, unsigned index)
+{
+    XUH_Host *bus = bus_of(host);
+    uint8_t setup[8] XUH_WORD_ALIGNED;
+    uint8_t packet[EP0_PACKET_MAX + 8] XUH_WORD_ALIGNED;
+    int result;
+
+    compose_setup(setup, requestType, request, value, index, 0);
+    result = XUH_SetupTransfer(bus->ep0Out, setup);
+    if (result < 0) return XUH_Host_TransferStatus(result);
+    /* Status stage: zero-length IN */
+    result = XUH_InTransfer(bus->ep0In, packet);
     return result < 0 ? XUH_Host_TransferStatus(result) : XUH_OK;
 }
 
 XUH_Status XUH_Host_ControlNoData(XUH_Host *host, unsigned requestType, unsigned request,
                                   unsigned value, unsigned index)
 {
-    uint8_t setup[8] XUH_WORD_ALIGNED;
-    uint8_t packet[EP0_PACKET_MAX + 8] XUH_WORD_ALIGNED;
-    int result;
-
-    compose_setup(setup, requestType, request, value, index, 0);
-    result = XUH_SetupTransfer(host->ep0Out, setup);
-    if (result < 0) return XUH_Host_TransferStatus(result);
-    /* Status stage: zero-length IN */
-    result = XUH_InTransfer(host->ep0In, packet);
-    return result < 0 ? XUH_Host_TransferStatus(result) : XUH_OK;
+    XUH_Status status = control_begin(host);
+    if (status != XUH_OK) return status;
+    return control_end(host, control_no_data(host, requestType, request, value, index));
 }
 
 XUH_Status XUH_Host_ClaimEndpoint(XUH_Host *host, unsigned address, XUH_Ep *ep)
 {
+    XUH_Host *bus = bus_of(host);
     int in = (address & XUH_DIR_IN) != 0;
-    unsigned count = in ? host->inCount : host->outCount;
-    uint8_t *claimed = in ? &host->inClaimed : &host->outClaimed;
+    unsigned count = in ? bus->inCount : bus->outCount;
+    uint8_t *claimed = in ? &bus->inClaimed : &bus->outClaimed;
+    XUH_Status status = XUH_ERR_NO_RESOURCE;
 
+    if (bus->lock) lock_acquire(bus->lock);
     for (unsigned i = 0; i < count; i++) {
         if (*claimed & (1u << i)) continue;
-        XUH_Ep slot = in ? host->in[i] : host->out[i];
-        if (XUH_SetEndpointAddress(slot, address)) return XUH_ERR_PROTOCOL;
-        *claimed = (uint8_t)(*claimed | (1u << i));
-        *ep = slot;
-        return XUH_OK;
+        XUH_Ep slot = in ? bus->in[i] : bus->out[i];
+        /* The slots of the first device follow the default device address.
+         * A child's slot has the address of the child, and is not a control
+         * slot. */
+        int failed = host == bus ? XUH_SetEndpointAddress(slot, address)
+                                 : !(address & 0x0fu) || XUH_BindSlot(slot, host->address, address);
+        if (failed) {
+            status = XUH_ERR_PROTOCOL;
+        } else {
+            *claimed = (uint8_t)(*claimed | (1u << i));
+            *ep = slot;
+            status = XUH_OK;
+        }
+        break;
     }
-    return XUH_ERR_NO_RESOURCE;
+    if (bus->lock) lock_release(bus->lock);
+    return status;
 }
 
 static XUH_Status get_descriptor(XUH_Host *host, unsigned type, uint8_t *buffer,
@@ -235,21 +310,15 @@ static XUH_Status parse_configuration(XUH_Device *device, const uint8_t *config,
     return XUH_OK;
 }
 
-static XUH_Status enumerate(XUH_Host *host, XUH_Device *device)
+/* Enumerate the device that has address 0, and give it `address`. */
+static XUH_Status enumerate(XUH_Host *host, XUH_Device *device, unsigned address)
 {
     uint8_t desc[DEVICE_DESC_BYTES];
     uint8_t config[XUH_CONFIG_DESC_MAX];
     XUH_Status status;
 
-    memset(device, 0, sizeof(*device));
-    if (host->enumerated) return XUH_ERR_UNSUPPORTED;
-    host->enumerated = 1;
-    host->outClaimed = host->inClaimed = 0;
+    host->address = 0;
     host->maxPacketSize0 = EP0_PACKET_MAX;
-
-    /* XUH_Manager() detects and resets the device; the first transfer below
-     * blocks until it has. Allow the device to settle first. */
-    wait_ticks(ATTACH_SETTLE_TICKS);
 
     /* The first eight bytes of the device descriptor give the control
      * endpoint's packet size. The device still has address 0. */
@@ -261,14 +330,16 @@ static XUH_Status enumerate(XUH_Host *host, XUH_Device *device)
         return XUH_ERR_PROTOCOL;
     host->maxPacketSize0 = desc[7];
 
-    status = XUH_Host_ControlNoData(host, 0, REQ_SET_ADDRESS, XUH_DEVICE_ADDRESS, 0);
+    status = XUH_Host_ControlNoData(host, 0, REQ_SET_ADDRESS, address, 0);
     if (status != XUH_OK) return status;
-    XUH_SetDeviceAddress(XUH_DEVICE_ADDRESS);
+    host->address = (uint8_t)address;
+    /* The slots of the first device follow the default device address */
+    if (host == bus_of(host)) XUH_SetDeviceAddress((int)address);
     wait_ticks(SET_ADDRESS_RECOVERY_TICKS);
 
     status = get_descriptor(host, DESC_DEVICE, desc, DEVICE_DESC_BYTES);
     if (status != XUH_OK) return status;
-    device->address = XUH_DEVICE_ADDRESS;
+    device->address = (uint8_t)address;
     device->maxPacketSize0 = host->maxPacketSize0;
     device->deviceClass = desc[4];
     device->deviceSubClass = desc[5];
@@ -298,11 +369,49 @@ static XUH_Status enumerate(XUH_Host *host, XUH_Device *device)
 
 XUH_Status XUH_Host_WaitForDevice(XUH_Host *host, XUH_Device *device)
 {
-    XUH_Status status = enumerate(host, device);
-    /* A second call fails without using the bus: not an activity. */
-    if (status != XUH_ERR_UNSUPPORTED)
-        XUH_Host_ReportActivity(host, status == XUH_OK ? XUH_ACTIVITY_IDLE
-                                                       : XUH_ACTIVITY_ERROR);
+    memset(device, 0, sizeof(*device));
+    /* A second call, or a call for a child, fails without using the bus:
+     * not an activity. */
+    if (host->enumerated || host->bus) return XUH_ERR_UNSUPPORTED;
+    host->enumerated = 1;
+    host->outClaimed = host->inClaimed = 0;
+
+    /* XUH_Manager() detects and resets the device; the first transfer
+     * blocks until it has. Allow the device to settle first. */
+    wait_ticks(XUH_ATTACH_SETTLE_TICKS);
+
+    XUH_Status status = enumerate(host, device, XUH_DEVICE_ADDRESS);
+    XUH_Host_ReportActivity(host, status == XUH_OK ? XUH_ACTIVITY_IDLE : XUH_ACTIVITY_ERROR);
+    return status;
+}
+
+XUH_Status XUH_Host_EnumerateChild(XUH_Host *parent, XUH_Host *child, XUH_Device *device)
+{
+    XUH_Host *bus = bus_of(parent);
+
+    memset(device, 0, sizeof(*device));
+    if (!bus->enumerated || !bus->address) return XUH_ERR_UNSUPPORTED;
+    if (!bus->lock) {
+        /* Only the task of the first device uses the slots until now */
+        bus->lock = lock_alloc();
+        if (!bus->lock) return XUH_ERR_NO_RESOURCE;
+    }
+
+    /* An address is used even if the enumeration then fails: the device can
+     * have it by then. */
+    lock_acquire(bus->lock);
+    unsigned address = XUH_DEVICE_ADDRESS + 1u + bus->children;
+    if (address <= LAST_ADDRESS) bus->children++;
+    lock_release(bus->lock);
+    if (address > LAST_ADDRESS) return XUH_ERR_NO_RESOURCE;
+
+    memset(child, 0, sizeof(*child));
+    child->bus = bus;
+    child->enumerated = 1;
+    child->activity = bus->activity;
+
+    XUH_Status status = enumerate(child, device, address);
+    XUH_Host_ReportActivity(child, status == XUH_OK ? XUH_ACTIVITY_IDLE : XUH_ACTIVITY_ERROR);
     return status;
 }
 

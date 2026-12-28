@@ -85,7 +85,8 @@ its first configuration and returns its identifiers and every interface and
 endpoint in an ``XUH_Device``. It does not interpret the device class.
 
 One device is enumerated, after reset: a second call returns
-``XUH_ERR_UNSUPPORTED``.
+``XUH_ERR_UNSUPPORTED``. If that device is a hub, see
+`Devices behind a hub`_.
 
 Every call returns an ``XUH_Status``, which reports timeouts
 (``XUH_ERR_TIMEOUT``) and stalls (``XUH_ERR_STALL``).
@@ -96,6 +97,44 @@ An application that handles a device class itself can find an interface with
 ``XUH_Host_ClaimEndpoint()`` and use the transfers in ``xuh.h``, and
 ``XUH_Host_ControlIn()``, ``XUH_Host_ControlOut()`` and
 ``XUH_Host_ControlNoData()`` for control requests.
+
+Devices behind a hub
+====================
+
+``XUH_Host_EnumerateChild()`` enumerates one more device on the bus: the one
+that has address 0, which is the device on the hub port that was reset last.
+It gives the device the next address after ``XUH_DEVICE_ADDRESS``, and makes a
+second ``XUH_Host`` its host context. Use that context as the first: for
+control requests, ``XUH_Host_ClaimEndpoint()`` and the class drivers.
+
+.. code-block:: c
+
+    XUH_Host hub_host, stick_host;
+    XUH_Device hub, stick;
+
+    XUH_Host_WaitForDevice(&hub_host, &hub);
+    /* Give power to a port of the hub and reset it, with control requests
+     * to the hub, then wait the reset recovery time */
+    if (XUH_Host_EnumerateChild(&hub_host, &stick_host, &stick) == XUH_OK) {
+        /* XUH_Msc_Open(&msc, &stick_host, &stick) ... */
+    }
+
+The devices on a bus share the channel slots given to ``XUH_Host_Init()``:
+
+* Their control transfers use the same two control slots, so they are made one
+  at a time. A control transfer waits while another device has one in
+  progress.
+* ``XUH_Host_ClaimEndpoint()`` takes a slot for each device from the same
+  pool, so ``XUH_MAX_DATA_EPS`` is the number for all the devices together.
+
+After the first call, the contexts of different devices can be used from
+different tasks on the tile. The first call takes one lock resource.
+
+The library does not yet have a hub driver: the application makes the hub
+requests. Only one device can have address 0, so reset one port at a time. A
+device must have the speed of the first device: a full-speed or low-speed
+device behind a high-speed hub needs split transactions, which are not
+supported.
 
 Full-speed devices
 ==================
@@ -193,8 +232,9 @@ has address 0 can be addressed while transfers to others continue:
     XUH_BindSlot(control_in, 9, 0x80);
     XUH_BindSlot(bulk_in, 9, 0x81);
 
-This is a function of the transport only. The host core (``xuh_host.h``)
-enumerates one device, and hubs are not supported.
+The host core (``xuh_host.h``) uses this for `Devices behind a hub`_. It
+keeps one pair of control slots and binds it to a device for each control
+transfer.
 
 Non-blocking transfers
 ----------------------
@@ -461,7 +501,12 @@ application ``xuh_conf.h``.
      - Largest configuration descriptor, in bytes
    * - ``XUH_DEVICE_ADDRESS``
      - 3
-     - Address given to the device
+     - Address given to the device. A device behind a hub gets the next free
+       address after it
+   * - ``XUH_ATTACH_SETTLE_TICKS``
+     - 30000000
+     - Time for an attached device to settle before the first transfer, in
+       10 ns ticks
    * - ``XUH_MSC_FATFS``
      - 0
      - Provide the FatFs disk functions

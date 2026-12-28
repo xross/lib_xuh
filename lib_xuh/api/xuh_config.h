@@ -32,9 +32,16 @@
 #define XUH_CONFIG_DESC_MAX 512
 #endif
 
-/* Address given to the attached device. */
+/* Address given to the attached device. A device behind a hub gets the next
+ * free address after this one: see XUH_Host_EnumerateChild(). */
 #ifndef XUH_DEVICE_ADDRESS
 #define XUH_DEVICE_ADDRESS 3
+#endif
+
+/* Time that XUH_Host_WaitForDevice() gives an attached device to settle
+ * before the first transfer, in ticks of the 100 MHz reference clock: 300 ms. */
+#ifndef XUH_ATTACH_SETTLE_TICKS
+#define XUH_ATTACH_SETTLE_TICKS 30000000
 #endif
 
 /* 1: lib_xuh provides the FatFs disk I/O functions (disk_initialize() and so

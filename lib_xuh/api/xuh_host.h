@@ -1,7 +1,9 @@
 /* USB host core: device enumeration and control transfers.
  *
- * C API. Call it from one task on the same tile as XUH_Manager(): an endpoint
- * handle is a tile-local pointer.
+ * C API. Use it on the same tile as XUH_Manager(): an endpoint handle is a
+ * tile-local pointer. Use a host context from one task at a time. The
+ * contexts of different devices on one bus can be used from different tasks:
+ * see XUH_Host_EnumerateChild().
  *
  *     XUH_Host host;
  *     XUH_Device device;
@@ -90,14 +92,19 @@ typedef enum {
 
 typedef void (*XUH_ActivityCallback)(XUH_Activity activity);
 
-/* Host context. Treat the fields as private. */
-typedef struct {
+/* Host context: one for each device. Treat the fields as private. The
+ * context of the first device on the bus has the channel slots. */
+typedef struct XUH_Host {
     XUH_Ep ep0Out, ep0In;
     XUH_Ep out[XUH_MAX_DATA_EPS], in[XUH_MAX_DATA_EPS];
     uint8_t outCount, inCount;
     uint8_t outClaimed, inClaimed; /* One bit per slot */
     uint8_t maxPacketSize0;
     uint8_t enumerated;
+    uint8_t address;               /* Of this device, or 0 before it has one */
+    uint8_t children;              /* Addresses given by XUH_Host_EnumerateChild() */
+    struct XUH_Host *bus;          /* The context that has the slots, or NULL if this one has */
+    unsigned lock;                 /* Lock resource for the slots, or 0 while one device uses them */
     XUH_ACTIVITY_CALLBACK XUH_ActivityCallback activity;
 } XUH_Host;
 
@@ -127,14 +134,42 @@ void XUH_Host_ReportActivity(XUH_Host *host, XUH_Activity activity);
  * XUH_ERR_UNSUPPORTED until the transport can report disconnection. */
 XUH_Status XUH_Host_WaitForDevice(XUH_Host *host, XUH_Device *device);
 
+/* Enumerate one more device on the bus, as XUH_Host_WaitForDevice() does for
+ * the first: the device that has address 0, which is the one on the hub port
+ * that was reset last. `parent` is the context of a device that is already
+ * on the bus: the first device, or another child. `child` becomes the context
+ * of the new device, for the control transfer functions,
+ * XUH_Host_ClaimEndpoint() and the class drivers. The device gets the next
+ * address after XUH_DEVICE_ADDRESS.
+ *
+ * The devices on a bus share the channel slots given to XUH_Host_Init():
+ * - Control transfers use the same two control slots, so they are made one
+ *   at a time. A control transfer waits while another device has one in
+ *   progress.
+ * - XUH_Host_ClaimEndpoint() takes a slot from the same pool for each device.
+ *
+ * The caller resets the hub port and waits the reset recovery time first.
+ * Only one device can have address 0, so reset the next port only after this
+ * call returns. The device must have the speed of the first device: a
+ * full-speed or low-speed device behind a high-speed hub is not supported.
+ * `child` has the activity callback of the first device.
+ *
+ * Make the first call from the task that uses the context of the first
+ * device. Other tasks on the tile can then use the contexts of the children.
+ * The first call takes one lock resource and keeps it.
+ *
+ * Returns XUH_ERR_UNSUPPORTED before the first device is enumerated, and
+ * XUH_ERR_NO_RESOURCE if no lock or address is free. */
+XUH_Status XUH_Host_EnumerateChild(XUH_Host *parent, XUH_Host *child, XUH_Device *device);
+
 /* Index in device->interfaces[] of the first interface with this class,
  * subclass and protocol, or -1. A negative subclass or protocol matches any. */
 int XUH_Device_FindInterface(const XUH_Device *device, int classCode, int subClass,
                              int protocol);
 
-/* Bind a free channel slot to a device endpoint address (direction bit
- * included) and return its handle. Slots stay claimed until the next
- * XUH_Host_WaitForDevice(). */
+/* Bind a free channel slot to an endpoint address (direction bit included)
+ * of the device of `host`, and return its handle. Slots stay claimed until
+ * the next XUH_Host_WaitForDevice(). */
 XUH_Status XUH_Host_ClaimEndpoint(XUH_Host *host, unsigned address, XUH_Ep *ep);
 
 /* Control transfer with a device-to-host data stage. Receives up to `length`

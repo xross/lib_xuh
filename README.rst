@@ -105,7 +105,9 @@ Known issues
   (`#15 <https://github.com/xross/lib_xuh/issues/15>`__)
   and requires 512-byte blocks
   (`#16 <https://github.com/xross/lib_xuh/issues/16>`__).
-* USB hubs are not supported
+* There is no USB hub driver. The host core can enumerate the devices behind
+  a high-speed hub when the application makes the hub requests, but not a
+  full-speed or low-speed device there
   (`#18 <https://github.com/xross/lib_xuh/issues/18>`__).
 * Mass storage is the only class driver; other classes can use the host core
   and transport directly

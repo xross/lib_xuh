@@ -5,6 +5,7 @@ UNRELEASED
 ----------
 
   * ADDED:     Check of the CRC16 and data toggle of received packets
+  * ADDED:     Configuration option XUH_ATTACH_SETTLE_TICKS
   * ADDED:     Full-speed devices on XCORE.AI: a device that does not answer
     the reset with a high-speed chirp is run at full speed
   * ADDED:     Multiple transactions per high-speed microframe. A slot that
@@ -31,6 +32,9 @@ UNRELEASED
     packets at specified microframes and offsets from SOF. The latest
     offset depends on the payload size
   * ADDED:     XUH_Host_ControlOut(): control transfers with an OUT data stage
+  * ADDED:     XUH_Host_EnumerateChild() enumerates one more device on the
+    bus, as behind a hub. The devices share the control slots and the data
+    slots of the first device
   * ADDED:     XUH_InTransfer_Start(), XUH_InTransfer_Complete(),
     XUH_InTransfer_WaitFor() and XUH_InTransfer_WaitForEither(): an IN
     transfer, or the first of two, waited for with a timeout while the
