@@ -597,9 +597,11 @@ application ``xuh_conf.h``.
 Examples
 ********
 
-The examples are for XK-EVK-XU316 with VBUS hardwired, and expect a high-speed
-USB mass storage device with a FAT volume. They use the XU316-only transport;
-the library's XS2 transport support is separate.
+The examples are for XK-EVK-XU316 with VBUS hardwired. ``app_xuh_msc`` and
+``app_xuh_msc_bench`` expect a high-speed USB mass storage device with a FAT
+volume, and ``app_xuh_hub_msc`` expects a high-speed hub with such devices
+behind it. They use the XU316-only transport; the library's XS2 transport
+support is separate.
 
 app_xuh_msc
 ===========
@@ -642,6 +644,45 @@ the paths.
 
 The measured rates depend on the device, the time the client takes to submit
 each packet and the number of transactions that fit in each microframe.
+
+app_xuh_hub_msc
+===============
+
+``examples/app_xuh_hub_msc`` enumerates a high-speed hub and up to four mass
+storage devices behind it. It reads the first 4 MiB of each device with
+``XUH_Msc_Read()``, 64 blocks per command: first one device at a time, then
+all devices at the same time, each from its own task. It prints the rate of
+each read and a checksum of the data, and checks that each device gave the
+same data both times. Nothing is written to a device. Build and run it as
+``app_xuh_msc``, with ``app_xuh_hub_msc`` in the paths.
+
+The control endpoint slots are shared by the hub and the devices, so the
+application connects five channel slots in each direction: one for control
+and one bulk slot for each of four devices.
+
+The output has this form, here for a four-port hub with three memory sticks::
+
+    Waiting for a USB device
+    USB hub 1a40:0101, high speed, 4 ports, reports its own power
+    Port 1: no device
+    Port 2: abcd:1234, address 4, up to 100 mA, mass storage: 245760 blocks of 512 bytes
+    Port 3: 8644:8005, address 5, up to 100 mA, mass storage: 15702088 blocks of 512 bytes
+    Port 4: 0951:1666, address 6, up to 498 mA, mass storage: 15364416 blocks of 512 bytes
+    The hub and its devices can take up to 798 mA
+    Reads of 4096 KiB, 32768 bytes at a time, one device at a time:
+      Port 2:   324 ms = 12641 KiB/s, checksum 0x4405f7ba
+      Port 3:   258 ms = 15875 KiB/s, checksum 0xecfb81bd
+      Port 4:   161 ms = 25440 KiB/s, checksum 0x8784e008
+    The same reads from all devices at the same time:
+      Port 2:   304 ms = 13473 KiB/s, checksum 0x4405f7ba: same data
+      Port 3:   349 ms = 11736 KiB/s, checksum 0xecfb81bd: same data
+      Port 4:   298 ms = 13744 KiB/s, checksum 0x8784e008: same data
+      Total: 12288 KiB in 427 ms = 28777 KiB/s
+    PASS: every device gave the same data both times
+    Done
+
+The current is what the hub and the devices report that they can take. The
+library does not check it against what the host port can supply.
 
 USB media player
 ================

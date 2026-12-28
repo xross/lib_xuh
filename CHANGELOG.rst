@@ -6,6 +6,8 @@ UNRELEASED
 
   * ADDED:     Check of the CRC16 and data toggle of received packets
   * ADDED:     Configuration option XUH_ATTACH_SETTLE_TICKS
+  * ADDED:     Example app_xuh_hub_msc, which reads the mass storage devices
+    behind a hub, one at a time and all at the same time
   * ADDED:     Full-speed devices on XCORE.AI: a device that does not answer
     the reset with a high-speed chirp is run at full speed
   * ADDED:     Hub class driver (xuh_hub.h): port power, port reset, port
@@ -31,6 +33,8 @@ UNRELEASED
     NAK is tried again at the endpoint's service interval, not in each tick
   * ADDED:     XUH_ConfigureIsoEndpoint() for single-transaction high-speed
     isochronous IN and OUT, with descriptor-based service intervals
+  * ADDED:     XUH_Device has the bmAttributes and bMaxPower of the
+    configuration
   * ADDED:     XUH_GetDeviceSpeed(), and the speed in XUH_Device
   * ADDED:     XUH_GetNextTick() and XUH_SubmitIsoAt() for high-speed ISO
     packets at specified microframes and offsets from SOF. The latest
