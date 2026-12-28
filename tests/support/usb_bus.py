@@ -8,6 +8,9 @@ starts, or a control endpoint gets a token, while another control transfer is
 in progress: the devices share the host's control slots.
 
 The bus runs until a device gets the vendor request REQUEST_DONE.
+
+Hub is a device with downstream ports. A device on a port comes onto the bus,
+at address 0, when the host has reset the port.
 """
 from .usb_fs_device import DATA1, NAK, OUT, SETUP, STALL
 from .usb_hs_device import HighSpeedDevice
@@ -19,7 +22,17 @@ DESC_DEVICE, DESC_CONFIGURATION = 1, 2
 VENDOR_IN, VENDOR_OUT = 0xc0, 0x40
 REQUEST_PATTERN = 1     # Vendor IN: wLength bytes that count up from the low byte of wValue
 REQUEST_STORE = 2       # Vendor OUT: the data stage is kept in Device.stored
+REQUEST_UNPLUG = 3      # Vendor OUT to a Hub, no data: take the device off port wValue
 REQUEST_DONE = 0xff     # Vendor OUT, no data: the bus model stops
+
+# Hub class
+DESC_HUB = 0x29
+HUB_IN, PORT_IN, PORT_OUT = 0xa0, 0xa3, 0x23
+CLEAR_FEATURE, SET_FEATURE = 1, 3
+PORT_ENABLE, PORT_RESET, PORT_POWER, C_PORT_CONNECTION = 1, 4, 8, 16
+STATUS_CONNECTION, STATUS_ENABLE, STATUS_RESET = 0x0001, 0x0002, 0x0010
+STATUS_POWER, STATUS_LOW_SPEED, STATUS_HIGH_SPEED = 0x0100, 0x0200, 0x0400
+CHANGE_CONNECTION, CHANGE_RESET = 0x0001, 0x0010
 
 
 def device_descriptor(vendor, product, device_class=0, protocol=0, max_packet_0=64):
@@ -45,8 +58,9 @@ class Device:
     """One device. `address` is None until the device is on the bus, then 0
     until the host gives it another."""
 
-    def __init__(self, name, descriptor, configuration, address=None):
+    def __init__(self, name, descriptor, configuration, address=None, speed="high"):
         self.name = name
+        self.speed = speed      # "high", "full" or "low": for a Hub port
         self.descriptor = descriptor
         self.configuration_descriptor = configuration
         self.address = address
@@ -59,6 +73,11 @@ class Device:
         self.toggles = {}       # Endpoint address: next data PID
         self.no_halt = set()    # Endpoint addresses for which ClearFeature(ENDPOINT_HALT) gets STALL
         self.new_address = None
+
+    def in_data(self, endpoint):
+        """The next packet of an IN endpoint, or None for NAK"""
+        queue = self.to_send.get(endpoint)
+        return queue.pop(0) if queue else None
 
     def control(self, request_type, request, value, index, length, data):
         """The data for an IN request, b"" for a request with no data or OUT
@@ -89,6 +108,74 @@ class Device:
         if request_type == VENDOR_OUT and request == REQUEST_DONE:
             return b""
         return None
+
+
+class Hub(Device):
+    """A high-speed hub. `ports` has a Device or None for each downstream
+    port. Endpoint 1 is the status change endpoint. The first read of the
+    port status after a port reset shows the reset in progress, and the
+    second shows it complete. A device that is not high speed gets no address:
+    the model has no split transactions."""
+
+    def __init__(self, name, descriptor, configuration, ports, power_good=1):
+        super().__init__(name, descriptor, configuration, address=0)
+        self.ports = list(ports)
+        self.status = [0] * len(ports)
+        self.change = [0] * len(ports)
+        self.reset_reads = [0] * len(ports)
+        self.features = []      # ("set" or "clear", feature, port) of each request
+        self.hub_descriptor = bytes((9, DESC_HUB, len(ports), 0x09, 0x00, power_good, 100, 0x00, 0xff))
+
+    def in_data(self, endpoint):
+        if endpoint != 1:
+            return super().in_data(endpoint)
+        bits = sum(2 << port for port, change in enumerate(self.change) if change)
+        return bytes((bits,)) if bits else None
+
+    def control(self, request_type, request, value, index, length, data):
+        if request_type == HUB_IN and request == GET_DESCRIPTOR and value >> 8 == DESC_HUB:
+            return self.hub_descriptor[:length]
+        if request_type == VENDOR_OUT and request == REQUEST_UNPLUG:
+            port = value - 1
+            self.ports[port].address = None
+            self.ports[port] = None
+            self.status[port] &= STATUS_POWER
+            self.change[port] |= CHANGE_CONNECTION
+            return b""
+        if request_type not in (PORT_IN, PORT_OUT):
+            return super().control(request_type, request, value, index, length, data)
+        if not 1 <= index <= len(self.ports):
+            return None
+        port = index - 1
+        device = self.ports[port]
+        if request_type == PORT_IN and request == GET_STATUS:
+            if self.status[port] & STATUS_RESET:
+                self.reset_reads[port] += 1
+                if self.reset_reads[port] == 2:
+                    speed = {"high": STATUS_HIGH_SPEED, "full": 0, "low": STATUS_LOW_SPEED}[device.speed]
+                    self.status[port] = STATUS_POWER | STATUS_CONNECTION | STATUS_ENABLE | speed
+                    self.change[port] |= CHANGE_RESET
+                    device.address = 0 if device.speed == "high" else None
+            return bytes((self.status[port] & 0xff, self.status[port] >> 8, self.change[port], 0))[:length]
+        if request == SET_FEATURE and value == PORT_POWER:
+            self.status[port] |= STATUS_POWER
+            if device:
+                self.status[port] |= STATUS_CONNECTION
+                self.change[port] |= CHANGE_CONNECTION
+        elif request == SET_FEATURE and value == PORT_RESET:
+            assert self.status[port] & STATUS_CONNECTION, f"Reset of port {index} with no device"
+            self.status[port] = (self.status[port] & ~STATUS_ENABLE) | STATUS_RESET
+            self.reset_reads[port] = 0
+        elif request == CLEAR_FEATURE and value == PORT_ENABLE:
+            self.status[port] &= ~STATUS_ENABLE
+            if device:
+                device.address = None
+        elif request == CLEAR_FEATURE and C_PORT_CONNECTION <= value < C_PORT_CONNECTION + 5:
+            self.change[port] &= ~(1 << (value - C_PORT_CONNECTION))
+        else:
+            return None
+        self.features.append(("set" if request == SET_FEATURE else "clear", value, index))
+        return b""
 
 
 class Bus(HighSpeedDevice):
@@ -219,11 +306,11 @@ class Bus(HighSpeedDevice):
         key = endpoint | (0x80 if pid == IN else 0)
         toggle = device.toggles.get(key, DATA0)
         if pid == IN:
-            queue = device.to_send.get(endpoint)
-            if not queue:
+            payload = device.in_data(endpoint)
+            if payload is None:
                 self.handshake(NAK)
                 return
-            self.send(data_packet(toggle, queue.pop(0)))
+            self.send(data_packet(toggle, payload))
             self.expect_ack(f"{device.name} IN {endpoint}")
         else:
             packet = self.receive(timeout_us=10)

@@ -1,0 +1,114 @@
+/* The hub driver against the hub of the device peer in tests/test_hub.py:
+ * high-speed devices on ports 1 and 4, no device on port 2 and a full-speed
+ * device on port 3. */
+#include <stdint.h>
+#include <stdlib.h>
+#include <print.h>
+#include <xccompat.h>
+
+#include "xuh_hub.h"
+
+/* Vendor requests of the peer: see tests/support/usb_bus.py */
+#define VENDOR_IN 0xc0
+#define VENDOR_OUT 0x40
+#define REQUEST_PATTERN 1
+#define REQUEST_UNPLUG 3
+#define REQUEST_DONE 0xff
+
+#define MS 100000u /* Reference clock ticks */
+
+static XUH_Host host, child[4], extra;
+static XUH_Device hub_device, device[4], none;
+static XUH_Hub hub, not_a_hub;
+
+static void expect(const char *what, int actual, int expected)
+{
+    if (actual == expected) return;
+    printstr("FAIL: ");
+    printstr(what);
+    printstr(" returned ");
+    printint(actual);
+    printstr(", expected ");
+    printintln(expected);
+    _Exit(1);
+}
+
+/* A request for `length` bytes that count up from `seed` */
+static void pattern_in(XUH_Host *context, const char *what, unsigned seed, unsigned length)
+{
+    uint8_t data[32];
+    unsigned received = 99;
+    expect(what, XUH_Host_ControlIn(context, VENDOR_IN, REQUEST_PATTERN, seed, 0, data, length,
+                                    &received), XUH_OK);
+    expect(what, (int)received, (int)length);
+    for (unsigned i = 0; i < length; i++)
+        if (data[i] != (uint8_t)(seed + i)) expect(what, data[i], (uint8_t)(seed + i));
+}
+
+static void port_status(const char *what, unsigned port, unsigned status, unsigned change)
+{
+    unsigned actual, actualChange;
+    expect(what, XUH_Hub_GetPortStatus(&hub, port, &actual, &actualChange), XUH_OK);
+    expect(what, (int)actual, (int)status);
+    expect(what, (int)actualChange, (int)change);
+}
+
+void check_hub(chanend c_out[2], chanend c_in[3])
+{
+    unsigned ports = 99, status, change;
+
+    XUH_Host_Init(&host, c_out[0], c_in[0], &c_out[1], 1, &c_in[1], 2);
+    expect("hub", XUH_Host_WaitForDevice(&host, &hub_device), XUH_OK);
+    expect("open the hub", XUH_Hub_Open(&hub, &host, &hub_device), XUH_OK);
+    expect("ports", hub.portCount, 4);
+    expect("current of the hub", hub.busCurrent, 100);
+
+    /* Every port has power, and each device has connected */
+    port_status("port 1 with power", 1, XUH_HUB_PORT_POWER | XUH_HUB_PORT_CONNECTION,
+                XUH_HUB_CHANGE_CONNECTION);
+    port_status("port 2 with power", 2, XUH_HUB_PORT_POWER, 0);
+    expect("status of port 0", XUH_Hub_GetPortStatus(&hub, 0, &status, &change), XUH_ERR_PROTOCOL);
+    expect("status of port 5", XUH_Hub_GetPortStatus(&hub, 5, &status, &change), XUH_ERR_PROTOCOL);
+    expect("changes after power", XUH_Hub_WaitForChange(&hub, 10 * MS, &ports), XUH_OK);
+    expect("ports with a change after power", (int)ports, 0x1a);
+
+    expect("port 1", XUH_Hub_EnumeratePort(&hub, 1, &child[0], &device[0]), XUH_OK);
+    expect("address of the device on port 1", device[0].address, XUH_DEVICE_ADDRESS + 1);
+    expect("device on port 1", device[0].vendorId, 0x2222);
+    port_status("port 1 with its device", 1,
+                XUH_HUB_PORT_POWER | XUH_HUB_PORT_CONNECTION | XUH_HUB_PORT_ENABLE |
+                XUH_HUB_PORT_HIGH_SPEED, 0);
+    expect("port 2, with no device", XUH_Hub_EnumeratePort(&hub, 2, &child[1], &device[1]),
+           XUH_ERR_DISCONNECTED);
+    /* A full-speed device: the port is disabled again */
+    expect("port 3, full speed", XUH_Hub_EnumeratePort(&hub, 3, &child[2], &device[2]),
+           XUH_ERR_UNSUPPORTED);
+    port_status("port 3 after the reset", 3, XUH_HUB_PORT_POWER | XUH_HUB_PORT_CONNECTION, 0);
+    expect("port 4", XUH_Hub_EnumeratePort(&hub, 4, &child[3], &device[3]), XUH_OK);
+    expect("address of the device on port 4", device[3].address, XUH_DEVICE_ADDRESS + 2);
+    expect("device on port 4", device[3].vendorId, 0x3333);
+    expect("port 5", XUH_Hub_EnumeratePort(&hub, 5, &extra, &none), XUH_ERR_PROTOCOL);
+    expect("open a device that is not a hub", XUH_Hub_Open(&not_a_hub, &child[0], &device[0]),
+           XUH_ERR_UNSUPPORTED);
+
+    /* The enumeration cleared the change bits: the hub has nothing to report */
+    expect("no change", XUH_Hub_WaitForChange(&hub, 2 * MS, &ports), XUH_ERR_TIMEOUT);
+    pattern_in(&child[0], "control IN from port 1", 0x20, 20);
+    pattern_in(&child[3], "control IN from port 4", 0x30, 20);
+    pattern_in(&host, "control IN from the hub", 0x10, 20);
+
+    /* The peer takes the device off port 4. The hub reports the port until
+     * the change is cleared. */
+    expect("unplug", XUH_Host_ControlNoData(&host, VENDOR_OUT, REQUEST_UNPLUG, 4, 0), XUH_OK);
+    expect("change after the removal", XUH_Hub_WaitForChange(&hub, 20 * MS, &ports), XUH_OK);
+    expect("port with the removal", (int)ports, 0x10);
+    port_status("port 4 with no device", 4, XUH_HUB_PORT_POWER, XUH_HUB_CHANGE_CONNECTION);
+    expect("clear the change", XUH_Hub_ClearPortChanges(&hub, 4, XUH_HUB_CHANGE_CONNECTION), XUH_OK);
+    port_status("port 4 after the clear", 4, XUH_HUB_PORT_POWER, 0);
+    expect("no change after the clear", XUH_Hub_WaitForChange(&hub, 2 * MS, &ports), XUH_ERR_TIMEOUT);
+    pattern_in(&child[0], "control IN from port 1 after the removal", 0x28, 8);
+
+    expect("end of the test", XUH_Host_ControlNoData(&host, VENDOR_OUT, REQUEST_DONE, 0, 0), XUH_OK);
+    printstrln("PASS: devices behind the hub enumerated");
+    _Exit(0);
+}
