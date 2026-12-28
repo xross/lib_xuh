@@ -55,10 +55,12 @@ class ThreeDevices(Bus):
             values = [request[2] for request in device.requests
                       if request[:2] == (VENDOR_IN, REQUEST_PATTERN) and request[2] >= 0x90]
             assert values == [seed + n for n in range(6)], f"Requests to {device.name}: {values}"
-        # Both tasks wait for the control slots, so their transfers alternate
+        # The test needs the two tasks to want the control slots at the same
+        # time: one task must not complete all its transfers before the other
+        # starts. The order in which the lock serves them is not specified.
         tail = [device.name for device in self.order[-13:-1]]
         switches = sum(a != b for a, b in zip(tail, tail[1:]))
-        assert switches >= 4, f"The two tasks did not share the control slots: {tail}"
+        assert switches >= 2, f"The two tasks did not run at the same time: {tail}"
 
 
 def test_host_child(build_dir, capfd):
