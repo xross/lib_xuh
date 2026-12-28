@@ -44,8 +44,8 @@
 #define XUH_ATTACH_SETTLE_TICKS 30000000
 #endif
 
-/* Most downstream ports of a hub that XUH_Hub_Open() accepts. The status
- * change packet has one bit for each port and one for the hub. */
+/* Most downstream ports of a hub that XUH_Hub_Open() accepts: 31 at most.
+ * The status change packet has one bit for each port and one for the hub. */
 #ifndef XUH_HUB_MAX_PORTS
 #define XUH_HUB_MAX_PORTS 7
 #endif

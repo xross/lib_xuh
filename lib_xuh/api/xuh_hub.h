@@ -56,6 +56,7 @@ typedef struct {
     uint8_t statusAddress;    /* Status change endpoint */
     uint8_t statusInterval;
     uint8_t statusActive;     /* A transfer is started on statusIn */
+    uint8_t enabledPort;      /* A port that must be disabled before another is reset, or 0 */
     XUH_Ep statusIn;          /* 0 until XUH_Hub_WaitForChange() claims a slot */
     uint32_t statusData[4];   /* The packet of that transfer */
 } XUH_Hub;
@@ -78,7 +79,8 @@ XUH_Status XUH_Hub_GetPortStatus(XUH_Hub *hub, unsigned port, unsigned *status, 
  * Returns XUH_ERR_DISCONNECTED if no device is on the port,
  * XUH_ERR_UNSUPPORTED if the device does not have the speed of the hub, and
  * XUH_ERR_TIMEOUT if the reset does not complete. The port is disabled again
- * if the device cannot be enumerated. */
+ * if the device cannot be enumerated. If that request fails, the next call
+ * makes it again, and returns its error if it fails again. */
 XUH_Status XUH_Hub_EnumeratePort(XUH_Hub *hub, unsigned port, XUH_Host *child, XUH_Device *device);
 
 /* Wait up to `ticks` reference clock ticks (any 32-bit value) for the hub to
@@ -90,7 +92,8 @@ XUH_Status XUH_Hub_EnumeratePort(XUH_Hub *hub, unsigned port, XUH_Host *child, X
  * and XUH_Hub_ClearPortChanges() clears them without a reset.
  * The first call claims one IN channel slot and keeps it, with a transfer
  * active between calls. It needs one free hardware timer on the tile during
- * the wait. */
+ * the wait. Returns XUH_ERR_UNSUPPORTED if the hub has no status change
+ * endpoint that the driver can use: one with packets of 12 bytes at most. */
 XUH_Status XUH_Hub_WaitForChange(XUH_Hub *hub, unsigned ticks, unsigned *ports);
 
 /* Clear the change bits in `change` (as from XUH_Hub_GetPortStatus()) of

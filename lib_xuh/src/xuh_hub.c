@@ -3,6 +3,11 @@
 
 #include "xuh_hub.h"
 
+/* XUH_Hub_WaitForChange() returns one bit for the hub and one for each port */
+#if XUH_HUB_MAX_PORTS > 31
+#error XUH_HUB_MAX_PORTS must not be more than 31
+#endif
+
 enum {
     /* bmRequestType */
     HUB_IN = 0xa0,
@@ -63,8 +68,15 @@ XUH_Status XUH_Hub_Open(XUH_Hub *hub, XUH_Host *host, const XUH_Device *device)
         const XUH_EndpointInfo *endpoint = &interface->endpoints[i];
         if ((endpoint->address & XUH_DIR_IN) &&
             (endpoint->attributes & XUH_EP_TYPE_MASK) == XUH_EP_TYPE_INTERRUPT) {
-            hub->statusAddress = endpoint->address;
-            hub->statusInterval = endpoint->interval;
+            /* An endpoint whose packets do not fit the buffer in the hub
+             * structure, or with an interval that the transport refuses, is
+             * not used: XUH_Hub_WaitForChange() is then not supported. */
+            unsigned longest = device->speed == XUH_SPEED_HIGH ? 16 : 255;
+            if (endpoint->maxPacketSize + 4u <= sizeof(hub->statusData) &&
+                endpoint->interval && endpoint->interval <= longest) {
+                hub->statusAddress = endpoint->address;
+                hub->statusInterval = endpoint->interval;
+            }
             break;
         }
     }
@@ -126,7 +138,14 @@ static XUH_Status reset_port(XUH_Hub *hub, unsigned port, unsigned *portStatus)
     for (unsigned poll = 0; status == XUH_OK && poll < RESET_POLLS; poll++) {
         wait_ticks(XUH_HUB_RESET_POLL_TICKS);
         status = XUH_Hub_GetPortStatus(hub, port, portStatus, &change);
-        if (status == XUH_OK && (change & XUH_HUB_CHANGE_RESET) && !(*portStatus & XUH_HUB_PORT_RESET))
+        if (status != XUH_OK) break;
+        if (!(*portStatus & XUH_HUB_PORT_CONNECTION)) {
+            /* The device left during the reset: the hub does not then report
+             * the end of the reset */
+            status = XUH_Hub_ClearPortChanges(hub, port, change);
+            return status == XUH_OK ? XUH_ERR_DISCONNECTED : status;
+        }
+        if ((change & XUH_HUB_CHANGE_RESET) && !(*portStatus & XUH_HUB_PORT_RESET))
             return XUH_Hub_ClearPortChanges(hub, port, change);
     }
     return status == XUH_OK ? XUH_ERR_TIMEOUT : status;
@@ -138,6 +157,14 @@ XUH_Status XUH_Hub_EnumeratePort(XUH_Hub *hub, unsigned port, XUH_Host *child, X
     XUH_Status status;
 
     memset(device, 0, sizeof(*device));
+    if (!port || port > hub->portCount) return XUH_ERR_PROTOCOL;
+    /* A port that could not be disabled can have a device that answers at
+     * address 0: no other port can be reset before that is done. */
+    if (hub->enabledPort) {
+        status = clear_port_feature(hub, hub->enabledPort, FEATURE_ENABLE);
+        if (status != XUH_OK) return status;
+        hub->enabledPort = 0;
+    }
     status = XUH_Hub_GetPortStatus(hub, port, &portStatus, &change);
     if (status != XUH_OK) return status;
     if (!(portStatus & XUH_HUB_PORT_CONNECTION)) {
@@ -161,7 +188,8 @@ XUH_Status XUH_Hub_EnumeratePort(XUH_Hub *hub, unsigned port, XUH_Host *child, X
     }
     /* A port that stays enabled has a device that can answer at address 0,
      * or at the address that it was given: take it off the bus. */
-    if (status != XUH_OK) clear_port_feature(hub, port, FEATURE_ENABLE);
+    if (status != XUH_OK && clear_port_feature(hub, port, FEATURE_ENABLE) != XUH_OK)
+        hub->enabledPort = (uint8_t)port;
     return status;
 }
 
@@ -188,6 +216,6 @@ XUH_Status XUH_Hub_WaitForChange(XUH_Hub *hub, unsigned ticks, unsigned *ports)
     if (result < 0) return XUH_Host_TransferStatus(result);
     /* One bit for the hub and one for each port, in whole bytes */
     const uint8_t *data = (const uint8_t *)hub->statusData;
-    for (int i = 0; i < result && i < 2; i++) *ports |= (unsigned)data[i] << (8 * i);
+    for (int i = 0; i < result && i < 4; i++) *ports |= (unsigned)data[i] << (8 * i);
     return XUH_OK;
 }
