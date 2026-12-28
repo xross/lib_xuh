@@ -63,6 +63,7 @@ XUH_Status XUH_Hub_Open(XUH_Hub *hub, XUH_Host *host, const XUH_Device *device)
     if (index < 0) return XUH_ERR_UNSUPPORTED;
     hub->host = host;
     hub->speed = device->speed;
+    hub->address = device->address;
     const XUH_InterfaceInfo *interface = &device->interfaces[index];
     for (unsigned i = 0; i < interface->endpointCount; i++) {
         const XUH_EndpointInfo *endpoint = &interface->endpoints[i];
@@ -281,11 +282,15 @@ XUH_Status XUH_Hub_EnumeratePort(XUH_Hub *hub, unsigned port, XUH_Host *child, X
                 status = XUH_ERR_DISCONNECTED;
             } else if (!(portStatus & XUH_HUB_PORT_ENABLE)) {
                 status = XUH_ERR_IO;
-            } else if ((portStatus & XUH_HUB_PORT_LOW_SPEED) || high != (hub->speed == XUH_SPEED_HIGH)) {
+            } else if ((portStatus & XUH_HUB_PORT_LOW_SPEED) || (high && hub->speed != XUH_SPEED_HIGH)) {
                 status = XUH_ERR_UNSUPPORTED;
             } else {
                 wait_ticks(XUH_HUB_RESET_RECOVERY_TICKS * attempt);
-                status = XUH_Host_EnumerateChild(hub->host, child, device);
+                /* A full-speed device behind a high-speed hub: the hub
+                 * makes its transactions */
+                status = high || hub->speed != XUH_SPEED_HIGH
+                             ? XUH_Host_EnumerateChild(hub->host, child, device)
+                             : XUH_Host_EnumerateSplitChild(hub->host, child, device, hub->address, port);
                 tried = 1;
             }
         }

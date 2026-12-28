@@ -140,9 +140,17 @@ After the first call, the contexts of different devices can be used from
 different tasks on the tile. The first call takes one lock resource.
 
 The hub driver makes the hub requests and this call: see `Hub driver`_. Only
-one device can have address 0, so reset one port at a time. A device must have
-the speed of the first device: a full-speed or low-speed device behind a
-high-speed hub needs split transactions, which are not supported.
+one device can have address 0, so reset one port at a time.
+
+A device that ``XUH_Host_EnumerateChild()`` enumerates must have the speed of
+the first device. A full-speed device behind a high-speed hub needs
+`Split transactions`_: enumerate it with ``XUH_Host_EnumerateSplitChild()``,
+which also takes the address of the hub and the number of the hub port. The
+control transfers of that device, and the transfers on each slot that
+``XUH_Host_ClaimEndpoint()`` gives for it, are then split transactions of the
+control and bulk types. Do not claim an interrupt or ISO endpoint of such a
+device: those need other split transactions, which are not supported. A
+low-speed device is not supported.
 
 Hub driver
 ==========
@@ -169,9 +177,10 @@ and enumerates it with ``XUH_Host_EnumerateChild()``:
         }
     }
 
-``XUH_Hub_EnumeratePort()`` returns ``XUH_ERR_DISCONNECTED`` for a port with
-no device, and ``XUH_ERR_UNSUPPORTED`` for a device that does not have the
-speed of the hub. It disables the port again if the device cannot be
+``XUH_Hub_EnumeratePort()`` enumerates a full-speed device behind a high-speed
+hub with ``XUH_Host_EnumerateSplitChild()``. It returns
+``XUH_ERR_DISCONNECTED`` for a port with no device, and
+``XUH_ERR_UNSUPPORTED`` for a low-speed device. It disables the port again if the device cannot be
 enumerated, so that the device does not answer at address 0 when the next
 port is reset.
 
@@ -192,7 +201,8 @@ is cleared: ``XUH_Hub_EnumeratePort()`` clears the changes of its port, and
 
 Limits of the driver:
 
-* A full-speed or low-speed device behind a high-speed hub is not supported.
+* A full-speed device behind a high-speed hub can use its control and bulk
+  endpoints only. A low-speed device is not supported.
 * A hub behind a hub is not supported.
 * The removal of a device is reported, but its host context, its address and
   its channel slots are not released.
@@ -513,7 +523,8 @@ The calls for transfers and their results do not change. The differences are:
 
 Split transactions are for control and bulk endpoints of full-speed devices.
 Interrupt and ISO endpoints, and low-speed devices, are not supported. The
-host core does not yet use this function: see `Devices behind a hub`_.
+host core uses this function for a device that
+``XUH_Host_EnumerateSplitChild()`` enumerates: see `Devices behind a hub`_.
 
 Mass storage
 ============
@@ -683,8 +694,8 @@ each packet and the number of transactions that fit in each microframe.
 app_xuh_hub_msc
 ===============
 
-``examples/app_xuh_hub_msc`` enumerates a high-speed hub and up to four mass
-storage devices behind it. It reads the first 4 MiB of each device with
+``examples/app_xuh_hub_msc`` enumerates a high-speed hub and the devices
+behind it, of which up to four can be mass storage devices. It reads the first 4 MiB of each device with
 ``XUH_Msc_Read()``, 64 blocks per command: first one device at a time, then
 all devices at the same time, each from its own task. It prints the rate of
 each read and a checksum of the data, and checks that each device gave the
@@ -695,15 +706,16 @@ The control endpoint slots are shared by the hub and the devices, so the
 application connects five channel slots in each direction: one for control
 and one bulk slot for each of four devices.
 
-The output has this form, here for a four-port hub with three memory sticks::
+The output has this form, here for a four-port hub with a full-speed
+Bluetooth adapter and three memory sticks::
 
     Waiting for a USB device
     USB hub 1a40:0101, high speed, 4 ports, reports its own power
-    Port 1: no device
-    Port 2: abcd:1234, address 4, up to 100 mA, mass storage: 245760 blocks of 512 bytes
-    Port 3: 8644:8005, address 5, up to 100 mA, mass storage: 15702088 blocks of 512 bytes
-    Port 4: 0951:1666, address 6, up to 498 mA, mass storage: 15364416 blocks of 512 bytes
-    The hub and the devices that were enumerated can take up to 798 mA
+    Port 1: 0b05:190e, full speed, address 4, up to 500 mA, no mass storage that the library supports
+    Port 2: abcd:1234, high speed, address 5, up to 100 mA, mass storage: 245760 blocks of 512 bytes
+    Port 3: 8644:8005, high speed, address 6, up to 100 mA, mass storage: 15702088 blocks of 512 bytes
+    Port 4: 0951:1666, high speed, address 7, up to 498 mA, mass storage: 15364416 blocks of 512 bytes
+    The hub and the devices that were enumerated can take up to 1298 mA
     Reads of 4096 KiB, 32768 bytes at a time, one device at a time:
       Port 2:   325 ms = 12603 KiB/s, checksum 0x64c2d1fb
       Port 3:   258 ms = 15875 KiB/s, checksum 0x4cf0005d

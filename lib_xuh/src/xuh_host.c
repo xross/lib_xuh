@@ -70,7 +70,9 @@ static XUH_Status control_begin(XUH_Host *host)
     if (!bus->lock) return XUH_OK;
     lock_acquire(bus->lock);
     if (XUH_BindSlot(bus->ep0Out, host->address, 0x00) ||
-        XUH_BindSlot(bus->ep0In, host->address, XUH_DIR_IN)) {
+        XUH_BindSlot(bus->ep0In, host->address, XUH_DIR_IN) ||
+        (host->hubPort && (XUH_ConfigureSplit(bus->ep0Out, host->hubAddress, host->hubPort) ||
+                           XUH_ConfigureSplit(bus->ep0In, host->hubAddress, host->hubPort)))) {
         lock_release(bus->lock);
         return XUH_ERR_IO;
     }
@@ -288,10 +290,12 @@ XUH_Status XUH_Host_ClaimEndpoint(XUH_Host *host, unsigned address, XUH_Ep *ep)
         if (status == XUH_ERR_STALL) status = XUH_OK;
     }
     /* The slots of the first device follow the default device address. A
-     * child's slot has the address of the child, and is not a control slot. */
+     * child's slot has the address of the child, and is not a control slot.
+     * A full-speed device behind a high-speed hub has split transactions. */
     if (status == XUH_OK &&
         (host == bus ? XUH_SetEndpointAddress(slot, address)
-                     : XUH_BindSlot(slot, host->address, address)))
+                     : XUH_BindSlot(slot, host->address, address) ||
+                       (host->hubPort && XUH_ConfigureSplit(slot, host->hubAddress, host->hubPort))))
     {
         status = XUH_ERR_PROTOCOL;
     }
@@ -423,7 +427,7 @@ static XUH_Status enumerate(XUH_Host *host, XUH_Device *device, unsigned address
     device->vendorId = (uint16_t)read_le16(desc + 8);
     device->productId = (uint16_t)read_le16(desc + 10);
     device->bcdDevice = (uint16_t)read_le16(desc + 12);
-    device->speed = (uint8_t)XUH_GetDeviceSpeed();
+    device->speed = (uint8_t)(host->hubPort ? XUH_SPEED_FULL : XUH_GetDeviceSpeed());
 
     /* The configuration descriptor header gives the length of the whole
      * configuration: every interface, endpoint and class descriptor. */
@@ -466,7 +470,8 @@ XUH_Status XUH_Host_WaitForDevice(XUH_Host *host, XUH_Device *device)
     return status;
 }
 
-XUH_Status XUH_Host_EnumerateChild(XUH_Host *parent, XUH_Host *child, XUH_Device *device)
+static XUH_Status enumerate_child(XUH_Host *parent, XUH_Host *child, XUH_Device *device,
+                                  unsigned hubAddress, unsigned hubPort)
 {
     XUH_Host *bus = bus_of(parent);
 
@@ -490,6 +495,8 @@ XUH_Status XUH_Host_EnumerateChild(XUH_Host *parent, XUH_Host *child, XUH_Device
     child->bus = bus;
     child->enumerated = 1;
     child->activity = bus->activity;
+    child->hubAddress = (uint8_t)hubAddress;
+    child->hubPort = (uint8_t)hubPort;
 
     XUH_Status status = enumerate(child, device, address);
     if (status != XUH_OK && !child->address) {
@@ -501,6 +508,22 @@ XUH_Status XUH_Host_EnumerateChild(XUH_Host *parent, XUH_Host *child, XUH_Device
     }
     XUH_Host_ReportActivity(child, status == XUH_OK ? XUH_ACTIVITY_IDLE : XUH_ACTIVITY_ERROR);
     return status;
+}
+
+XUH_Status XUH_Host_EnumerateChild(XUH_Host *parent, XUH_Host *child, XUH_Device *device)
+{
+    return enumerate_child(parent, child, device, 0, 0);
+}
+
+XUH_Status XUH_Host_EnumerateSplitChild(XUH_Host *parent, XUH_Host *child, XUH_Device *device,
+                                        unsigned hubAddress, unsigned hubPort)
+{
+    if (XUH_GetDeviceSpeed() != XUH_SPEED_HIGH || !hubAddress || hubAddress > LAST_ADDRESS ||
+        !hubPort || hubPort > 127) {
+        memset(device, 0, sizeof(*device));
+        return XUH_ERR_UNSUPPORTED;
+    }
+    return enumerate_child(parent, child, device, hubAddress, hubPort);
 }
 
 int XUH_Device_FindInterface(const XUH_Device *device, int classCode, int subClass,

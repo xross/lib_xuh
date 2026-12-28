@@ -107,9 +107,10 @@ Known issues
   (`#15 <https://github.com/xross/lib_xuh/issues/15>`__)
   and requires 512-byte blocks
   (`#16 <https://github.com/xross/lib_xuh/issues/16>`__).
-* The hub driver does not support a full-speed or low-speed device behind a
-  high-speed hub, a hub behind a hub, or the release of a device that is
-  removed (`#18 <https://github.com/xross/lib_xuh/issues/18>`__).
+* A full-speed device behind a high-speed hub can use its control and bulk
+  endpoints only. The hub driver does not support a low-speed device, a hub
+  behind a hub, or the release of a device that is removed
+  (`#18 <https://github.com/xross/lib_xuh/issues/18>`__).
 * Mass storage is the only class driver; other classes can use the host core
   and transport directly
   (`#20 <https://github.com/xross/lib_xuh/issues/20>`__).

@@ -14,9 +14,10 @@
  *         }
  *     }
  *
- * A device behind the hub must have the speed of the hub: a full-speed or
- * low-speed device behind a high-speed hub needs split transactions, which
- * are not supported. A hub behind a hub is not supported. The removal of a
+ * A full-speed device behind a high-speed hub is reached with split
+ * transactions (see XUH_Host_EnumerateSplitChild()): its control and bulk
+ * endpoints can be used, but not its interrupt or ISO endpoints. A low-speed
+ * device and a hub behind a hub are not supported. The removal of a
  * device is reported by XUH_Hub_WaitForChange(), but the host context and
  * the channel slots of the device are not released.
  */
@@ -53,6 +54,7 @@ typedef struct {
     uint8_t busCurrent;       /* bHubContrCurrent: mA that the hub itself draws */
     uint16_t characteristics; /* wHubCharacteristics */
     uint8_t speed;            /* Of the hub: XUH_SPEED_HIGH or XUH_SPEED_FULL */
+    uint8_t address;          /* Of the hub */
     uint8_t statusAddress;    /* Status change endpoint */
     uint8_t statusInterval;
     uint8_t statusActive;     /* A transfer is started on statusIn */
@@ -85,7 +87,7 @@ XUH_Status XUH_Hub_GetPortStatus(XUH_Hub *hub, unsigned port, unsigned *status, 
  * XUH_HUB_ENUMERATE_ATTEMPTS times in all.
  * Returns XUH_ERR_DISCONNECTED if no device is on the port, or if its
  * connection is not yet stable (the hub then reports the port again),
- * XUH_ERR_UNSUPPORTED if the device does not have the speed of the hub, and
+ * XUH_ERR_UNSUPPORTED if the device is low speed, and
  * XUH_ERR_TIMEOUT if the reset does not complete. The port is disabled again
  * if the device cannot be enumerated. If that request fails, the next call
  * makes it again, and returns its error if it fails again. If a request

@@ -146,13 +146,14 @@ static void enumerate_ports(XUH_Hub *hub)
         if (status == XUH_ERR_DISCONNECTED) {
             printf("Port %u: no device\n", port);
         } else if (status == XUH_ERR_UNSUPPORTED) {
-            printf("Port %u: a full-speed or low-speed device, which is not supported\n", port);
+            printf("Port %u: a low-speed device, which is not supported\n", port);
         } else if (status != XUH_OK) {
             printf("Port %u: enumeration failed, status %d\n", port, status);
         } else {
             current += s->device.maxPower * 2u;
-            printf("Port %u: %04x:%04x, address %u, up to %u mA", port, s->device.vendorId,
-                   s->device.productId, s->device.address, s->device.maxPower * 2u);
+            printf("Port %u: %04x:%04x, %s speed, address %u, up to %u mA", port, s->device.vendorId,
+                   s->device.productId, s->device.speed == XUH_SPEED_HIGH ? "high" : "full",
+                   s->device.address, s->device.maxPower * 2u);
             status = XUH_Msc_Open(&s->msc, &s->host, &s->device);
             if (status == XUH_OK)
             {

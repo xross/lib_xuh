@@ -112,6 +112,7 @@ typedef struct XUH_Host {
     uint8_t configured;            /* It was successful */
     uint8_t address;               /* Of this device, or 0 before it has one */
     uint8_t children;              /* Addresses given by XUH_Host_EnumerateChild() */
+    uint8_t hubAddress, hubPort;   /* Of the hub that makes split transactions for this device, or 0 */
     uint32_t usedEndpoints;        /* Endpoints that had a slot: OUT in bits 0 to 15, IN in 16 to 31 */
     struct XUH_Host *bus;          /* The context that has the slots, or NULL if this one has */
     unsigned lock;                 /* Lock resource for the slots, or 0 while one device uses them */
@@ -160,8 +161,9 @@ XUH_Status XUH_Host_WaitForDevice(XUH_Host *host, XUH_Device *device);
  *
  * The caller resets the hub port and waits the reset recovery time first.
  * Only one device can have address 0, so reset the next port only after this
- * call returns. The device must have the speed of the first device: a
- * full-speed or low-speed device behind a high-speed hub is not supported.
+ * call returns. The device must have the speed of the first device: for a
+ * full-speed device behind a high-speed hub, use
+ * XUH_Host_EnumerateSplitChild(). A low-speed device is not supported.
  * `child` has the activity callback of the first device.
  *
  * Make the first call from the task that uses the context of the first
@@ -171,6 +173,17 @@ XUH_Status XUH_Host_WaitForDevice(XUH_Host *host, XUH_Device *device);
  * Returns XUH_ERR_UNSUPPORTED if the first device was not enumerated with
  * success, and XUH_ERR_NO_RESOURCE if no lock or address is free. */
 XUH_Status XUH_Host_EnumerateChild(XUH_Host *parent, XUH_Host *child, XUH_Device *device);
+
+/* As XUH_Host_EnumerateChild(), for a full-speed device behind a high-speed
+ * hub. All transfers to the device are split transactions, which the hub at
+ * `hubAddress` makes on its port `hubPort`: the control transfers, and the
+ * transfers on each slot that XUH_Host_ClaimEndpoint() gives for the device.
+ * These are split transactions of the control and bulk types: do not claim
+ * an interrupt or ISO endpoint of the device. See XUH_ConfigureSplit() for
+ * the other limits. `device->speed` is XUH_SPEED_FULL. Returns XUH_ERR_UNSUPPORTED also if the first device is
+ * not high speed. */
+XUH_Status XUH_Host_EnumerateSplitChild(XUH_Host *parent, XUH_Host *child, XUH_Device *device,
+                                        unsigned hubAddress, unsigned hubPort);
 
 /* Index in device->interfaces[] of the first interface with this class,
  * subclass and protocol, or -1. A negative subclass or protocol matches any. */

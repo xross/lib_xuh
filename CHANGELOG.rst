@@ -45,6 +45,9 @@ UNRELEASED
   * ADDED:     XUH_Host_EnumerateChild() enumerates one more device on the
     bus, as behind a hub. The devices share the control slots and the data
     slots of the first device
+  * ADDED:     XUH_Host_EnumerateSplitChild(), and its use in the hub driver:
+    the control and bulk endpoints of a full-speed device behind a high-speed
+    hub
   * ADDED:     XUH_Host_ReleaseEndpoint() gives a claimed channel slot back.
     A claim of an endpoint that had a slot before sets the data toggle of the
     device endpoint to DATA0, with ClearFeature(ENDPOINT_HALT)
