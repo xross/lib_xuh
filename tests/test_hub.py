@@ -9,32 +9,35 @@ FIRST_ADDRESS = 3       # XUH_DEVICE_ADDRESS
 
 
 class HubBus(Bus):
-    """A four-port hub: high-speed devices on ports 1 and 4, none on port 2
-    and a full-speed device on port 3."""
+    """A five-port hub: high-speed devices on ports 1 and 4, none on port 2,
+    a full-speed device on port 3, and a device on port 5 that leaves during
+    the reset of its port."""
 
     def __init__(self, clock):
         stick = configuration_descriptor([(8, 6, 0x50, [(0x02, 2, 512, 0), (0x82, 2, 512, 0)])])
         self.on_1 = Device("the device on port 1", device_descriptor(0x2222, 2), stick)
         self.on_3 = Device("the device on port 3", device_descriptor(0x4444, 4), stick, speed="full")
         self.on_4 = Device("the device on port 4", device_descriptor(0x3333, 3), stick)
+        self.on_5 = Device("the device on port 5", device_descriptor(0x5555, 5), stick)
         # A status change endpoint with an interval of 8 microframes
         self.hub = Hub("the hub", device_descriptor(0x1111, 1, device_class=9, protocol=1),
                        configuration_descriptor([(9, 0, 0, [(0x81, 3, 1, 4)])]),
-                       [self.on_1, None, self.on_3, self.on_4])
-        super().__init__(clock, [self.hub, self.on_1, self.on_3, self.on_4])
+                       [self.on_1, None, self.on_3, self.on_4, self.on_5], leaves_in_reset=(5,))
+        super().__init__(clock, [self.hub, self.on_1, self.on_3, self.on_4, self.on_5])
 
     def run_script(self):
         super().run_script()
         addresses = [device.address for device in self.devices]
-        assert addresses == [FIRST_ADDRESS, FIRST_ADDRESS + 1, None, None], f"Addresses {addresses}"
+        assert addresses == [FIRST_ADDRESS, FIRST_ADDRESS + 1, None, None, None], f"Addresses {addresses}"
         features = self.hub.features
-        power = [("set", PORT_POWER, port) for port in (1, 2, 3, 4)]
-        assert features[:4] == power, f"The first hub requests were {features[:4]}"
+        power = [("set", PORT_POWER, port) for port in (1, 2, 3, 4, 5)]
+        assert features[:5] == power, f"The first hub requests were {features[:5]}"
         resets = [port for kind, feature, port in features if (kind, feature) == ("set", PORT_RESET)]
-        assert resets == [1, 3, 4], f"Port resets: {resets}"
+        assert resets == [1, 3, 4, 5], f"Port resets: {resets}"
         disabled = [port for kind, feature, port in features if (kind, feature) == ("clear", PORT_ENABLE)]
-        assert disabled == [3], f"Ports disabled: {disabled}"
+        assert disabled == [3, 5], f"Ports disabled: {disabled}"
         assert self.on_3.requests == [], f"Requests to the full-speed device: {self.on_3.requests}"
+        assert self.on_5.requests == [], f"Requests to the device that left: {self.on_5.requests}"
 
 
 def test_hub(build_dir, capfd):

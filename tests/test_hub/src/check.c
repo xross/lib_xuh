@@ -1,6 +1,6 @@
 /* The hub driver against the hub of the device peer in tests/test_hub.py:
- * high-speed devices on ports 1 and 4, no device on port 2 and a full-speed
- * device on port 3. */
+ * high-speed devices on ports 1 and 4, no device on port 2, a full-speed
+ * device on port 3 and a device on port 5 that leaves during its reset. */
 #include <stdint.h>
 #include <stdlib.h>
 #include <print.h>
@@ -60,7 +60,7 @@ void check_hub(chanend c_out[2], chanend c_in[3])
     XUH_Host_Init(&host, c_out[0], c_in[0], &c_out[1], 1, &c_in[1], 2);
     expect("hub", XUH_Host_WaitForDevice(&host, &hub_device), XUH_OK);
     expect("open the hub", XUH_Hub_Open(&hub, &host, &hub_device), XUH_OK);
-    expect("ports", hub.portCount, 4);
+    expect("ports", hub.portCount, 5);
     expect("current of the hub", hub.busCurrent, 100);
 
     /* Every port has power, and each device has connected */
@@ -68,9 +68,9 @@ void check_hub(chanend c_out[2], chanend c_in[3])
                 XUH_HUB_CHANGE_CONNECTION);
     port_status("port 2 with power", 2, XUH_HUB_PORT_POWER, 0);
     expect("status of port 0", XUH_Hub_GetPortStatus(&hub, 0, &status, &change), XUH_ERR_PROTOCOL);
-    expect("status of port 5", XUH_Hub_GetPortStatus(&hub, 5, &status, &change), XUH_ERR_PROTOCOL);
+    expect("status of port 6", XUH_Hub_GetPortStatus(&hub, 6, &status, &change), XUH_ERR_PROTOCOL);
     expect("changes after power", XUH_Hub_WaitForChange(&hub, 10 * MS, &ports), XUH_OK);
-    expect("ports with a change after power", (int)ports, 0x1a);
+    expect("ports with a change after power", (int)ports, 0x3a);
 
     expect("port 1", XUH_Hub_EnumeratePort(&hub, 1, &child[0], &device[0]), XUH_OK);
     expect("address of the device on port 1", device[0].address, XUH_DEVICE_ADDRESS + 1);
@@ -87,7 +87,12 @@ void check_hub(chanend c_out[2], chanend c_in[3])
     expect("port 4", XUH_Hub_EnumeratePort(&hub, 4, &child[3], &device[3]), XUH_OK);
     expect("address of the device on port 4", device[3].address, XUH_DEVICE_ADDRESS + 2);
     expect("device on port 4", device[3].vendorId, 0x3333);
-    expect("port 5", XUH_Hub_EnumeratePort(&hub, 5, &extra, &none), XUH_ERR_PROTOCOL);
+    /* The device leaves during the reset: no wait for the end of a reset
+     * that the hub does not report */
+    expect("port 5, device leaves", XUH_Hub_EnumeratePort(&hub, 5, &extra, &none),
+           XUH_ERR_DISCONNECTED);
+    port_status("port 5 after its device left", 5, XUH_HUB_PORT_POWER, 0);
+    expect("port 6", XUH_Hub_EnumeratePort(&hub, 6, &extra, &none), XUH_ERR_PROTOCOL);
     expect("open a device that is not a hub", XUH_Hub_Open(&not_a_hub, &child[0], &device[0]),
            XUH_ERR_UNSUPPORTED);
 

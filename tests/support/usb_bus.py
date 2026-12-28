@@ -117,9 +117,10 @@ class Hub(Device):
     second shows it complete. A device that is not high speed gets no address:
     the model has no split transactions."""
 
-    def __init__(self, name, descriptor, configuration, ports, power_good=1):
+    def __init__(self, name, descriptor, configuration, ports, power_good=1, leaves_in_reset=()):
         super().__init__(name, descriptor, configuration, address=0)
         self.ports = list(ports)
+        self.leaves_in_reset = leaves_in_reset  # Port numbers whose device leaves during the reset
         self.status = [0] * len(ports)
         self.change = [0] * len(ports)
         self.reset_reads = [0] * len(ports)
@@ -166,6 +167,10 @@ class Hub(Device):
             assert self.status[port] & STATUS_CONNECTION, f"Reset of port {index} with no device"
             self.status[port] = (self.status[port] & ~STATUS_ENABLE) | STATUS_RESET
             self.reset_reads[port] = 0
+            if index in self.leaves_in_reset:
+                self.ports[port] = None
+                self.status[port] = STATUS_POWER
+                self.change[port] |= CHANGE_CONNECTION
         elif request == CLEAR_FEATURE and value == PORT_ENABLE:
             self.status[port] &= ~STATUS_ENABLE
             if device:

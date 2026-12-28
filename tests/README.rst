@@ -44,9 +44,10 @@ endpoints that get a slot again, and for no other. A claim of an endpoint
 that has a slot fails with no request to the device, and a claim is good
 when the device answers that request with STALL.
 
-``test_hub`` runs the hub driver against a peer with a four-port hub
+``test_hub`` runs the hub driver against a peer with a five-port hub
 (``Hub`` in ``support/usb_bus.py``): high-speed devices on ports 1 and 4, no
-device on port 2 and a full-speed device on port 3. It checks the port power,
+device on port 2, a full-speed device on port 3 and a device on port 5 that
+leaves during the reset of its port. It checks the port power,
 that the driver waits for the end of each port reset, the enumeration of the
 two high-speed devices, the results for the other two ports, that a port with
 a device that is not used is disabled again, and the status change reports,
