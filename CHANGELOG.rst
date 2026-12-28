@@ -33,6 +33,8 @@ UNRELEASED
     NAK is tried again at the endpoint's service interval, not in each tick
   * ADDED:     XUH_ConfigureIsoEndpoint() for single-transaction high-speed
     isochronous IN and OUT, with descriptor-based service intervals
+  * ADDED:     XUH_ConfigureSplit(): split transactions for the control and
+    bulk endpoints of a full-speed device behind a high-speed hub
   * ADDED:     XUH_Device has the bmAttributes and bMaxPower of the
     configuration
   * ADDED:     XUH_GetDeviceSpeed(), and the speed in XUH_Device

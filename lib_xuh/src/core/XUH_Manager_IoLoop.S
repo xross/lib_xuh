@@ -29,6 +29,9 @@
  *  16 device address (used by the client only, to make the token)
  *  17 service period of an interrupt slot in ticks, or 0
  *  18 cancel request: the scheduler ends the transfer when it next comes to the slot
+ *  19 start-split token, or 0 for a slot with no split transactions
+ *  20 complete-split token
+ *  21 split state: 1 after a start-split that the hub accepted
  *
  * At high speed a byte takes 16.7 ns, so the paths from the device's PID to its
  * first word, round the word loops and from the end of a data packet to the ACK
@@ -270,6 +273,9 @@ XUH_Out:
     setv        res[r5], r11
     ldc         r9, CRC_POLY
     ldc         r7, CRC_INIT
+    ldaw        r11, r4[11]
+    ldw         r3, r11[8]              // Start-split token (word 19), or 0
+    bt          r3, XUH_SplitOut
     ldw         r11, r4[3]
     outpw       res[r1], r11, 24        // Token
     syncr       res[r1]
@@ -548,6 +554,9 @@ XUH_In:
     ldw         r6, r4[5]
     ldw         r9, r4[9]
     bt          r9, XUH_IsoIn
+    ldaw        r11, r4[11]
+    ldw         r3, r11[8]              // Start-split token (word 19), or 0
+    bt          r3, XUH_SplitIn
     ldap        r11, XUH_InEnd
     setv        res[r5], r11
     ldap        r11, XUH_InWord
@@ -699,7 +708,7 @@ XUH_InAdvance:
 XUH_InOtherPid:                         // Not the expected PID: is it the other one?
     ldc         r3, DATA_PID_TOGGLE
     eq          r10, r10, r3            // DATA0 and DATA1 differ only by 0x88
-    bf          r10, XUH_InProtocol
+    bf          r10, XUH_InSplitData
     // Both control data and repeated bulk data need the same prompt ACK.
     // Decide whether to keep the packet after launching the handshake.
     ldc         r10, USB_PIDn_ACK
@@ -738,14 +747,14 @@ XUH_InNoWords:                          // A handshake, unless its one word is u
     bt          r6, XUH_InProtocol
     ldc         r6, USB_PIDn_NAK
     eq          r6, r6, r7
-    bt          r6, XUH_Pending
+    bt          r6, XUH_InNak
     ldc         r6, USB_PIDn_DATA1
     eq          r6, r6, r7
     bt          r6, XUH_InWordUnread
     ldc         r6, USB_PIDn_STALL
     eq          r6, r6, r7
     ldc         r9, 0
-    bf          r6, XUH_InProtocol
+    bf          r6, XUH_InNyet
     sub         r9, r9, -XFER_STALL
     bu          XUH_InComplete
 
@@ -776,7 +785,7 @@ XUH_IsoTooLarge:
 
 XUH_InBadCrc:
     ldw         r6, r4[9]
-    bf          r6, XUH_Pending
+    bf          r6, XUH_InRetry
     ldc         r9, 0
     sub         r9, r9, -XFER_CRC
     ldc         r11, 0
@@ -831,6 +840,171 @@ XUH_OutTimeout:
     ldc         r9, 0
     sub         r9, r9, -XFER_TIMEOUT
     bu          XUH_OutComplete
+
+/* ------------------------------------------------------------------------ */
+/* Split transactions: a full-speed device behind a high-speed hub. The host
+ * gives a transaction to the hub with a start-split, and gets its result
+ * with a complete-split in a later microframe:
+ *
+ *   start-split:     SPLIT token, token, data packet (OUT or SETUP); the hub
+ *                    answers ACK, or NAK if it cannot take the transaction
+ *   complete-split:  SPLIT token, token; the hub answers with the handshake
+ *                    of the device or with its data packet, for which the
+ *                    host sends no handshake, or NYET if it has no result yet
+ *
+ * The slot has the two SPLIT tokens. Word 21 is 1 from the ACK of a
+ * start-split until the complete-split has a result. A slot is deferred to
+ * the next tick after that ACK and after a NYET: XUH_Defer. None of this
+ * adds an instruction to the time-critical paths of the other slots. */
+
+/* Send the SPLIT token in r3 and wait for the gap before the next token */
+#define SPLIT_TOKEN(gap) \
+    out         res[r1], r3 ; \
+    syncr       res[r1] ; \
+    gettime     r3 ; \
+    ldc         r11, XUH_HS_SPLIT_GAP_TICKS ; \
+    add         r3, r3, r11 ; \
+gap: \
+    gettime     r11 ; \
+    sub         r11, r11, r3 ; \
+    ashr        r11, r11, 32 ; \
+    bt          r11, gap
+
+/* OUT or SETUP. r3: start-split token, r11: word 11 of the slot. The CRC
+ * registers r7 and r9 are ready for XUH_OutLoad. */
+XUH_SplitOut:
+    ldw         r6, r11[10]             // State (word 21)
+    ldw         r8, r11[9]              // Complete-split token (word 20)
+    ldap        r11, XUH_SplitEnd
+    setv        res[r5], r11
+    bt          r6, XUH_SplitOutComplete
+    SPLIT_TOKEN(XUH_SplitOutGap)
+    ldw         r11, r4[3]
+    outpw       res[r1], r11, 24        // Token
+    syncr       res[r1]
+    nop                                 // The gap before the data, as without a split
+    bu          XUH_OutLoad
+XUH_SplitOutComplete:
+    mov         r3, r8
+    SPLIT_TOKEN(XUH_SplitOutCompleteGap)
+XUH_SplitToken:                         // The token alone: the hub answers with a handshake
+    ldw         r11, r4[3]
+    outpw       res[r1], r11, 24
+    ldap        r11, XUH_OutWord
+    mov         r10, r11
+    ldc         r9, 0
+    bu          XUH_Receive
+
+/* IN. r3: start-split token, r11: word 11 of the slot, r6: buffer, r9: 0.
+ * The complete-split uses the receive path of an IN without a split. */
+XUH_SplitIn:
+    ldw         r10, r11[10]            // State (word 21)
+    bt          r10, XUH_SplitInComplete
+    ldap        r11, XUH_SplitEnd
+    setv        res[r5], r11
+    SPLIT_TOKEN(XUH_SplitInGap)
+    bu          XUH_SplitToken
+XUH_SplitInComplete:
+    ldw         r3, r11[9]              // Complete-split token (word 20)
+    ldap        r11, XUH_InEnd
+    setv        res[r5], r11
+    SPLIT_TOKEN(XUH_SplitInCompleteGap)
+    ldap        r11, XUH_InWord
+    sub         r6, r6, 4               // XUH_InWord stores after counting
+    bu          XUH_InToken
+
+/* End of the hub's handshake to a start-split, or to the complete-split of
+ * an OUT or SETUP */
+XUH_SplitEnd:
+    clre
+    in          r11, res[r5]
+    endin       r11, res[r0]
+    in          r10, res[r0]
+    shr         r7, r7, 24
+    or          r9, r9, r11
+    bt          r9, XUH_OutProtocol     // Longer than a handshake
+    ldaw        r10, r4[11]
+    ldw         r6, r10[10]
+    bt          r6, XUH_SplitOutResult
+    ldc         r6, USB_PIDn_NAK        // The hub cannot take the transaction now
+    eq          r6, r6, r7
+    bt          r6, XUH_Pending
+    ldc         r6, USB_PIDn_ACK
+    eq          r6, r6, r7
+    bf          r6, XUH_OutProtocol
+    ldc         r6, 1
+    stw         r6, r10[10]
+    bu          XUH_Defer
+XUH_SplitOutResult:
+    ldc         r6, USB_PIDn_NYET       // No result yet
+    eq          r6, r6, r7
+    bt          r6, XUH_Defer
+    stw         r9, r10[10]             // r9 is 0: each other answer ends the split
+    ldc         r6, USB_PIDn_ACK
+    eq          r6, r6, r7
+    bt          r6, XUH_OutComplete
+    ldc         r6, USB_PIDn_NAK        // From the device: start again
+    eq          r6, r6, r7
+    bt          r6, XUH_Pending
+    ldc         r6, USB_PIDn_STALL
+    eq          r6, r6, r7
+    bf          r6, XUH_OutProtocol
+    sub         r9, r9, -XFER_STALL
+    bu          XUH_OutComplete
+
+/* A data packet whose PID is not the expected one or its toggle. That is
+ * each data packet on a slot with split transactions: see
+ * XUH_SPLIT_IN_PID_FLAG. r7: PID, r9 and r11: the length, for XUH_InComplete. */
+XUH_InSplitData:
+    ldw         r6, r4[4]
+    shr         r10, r6, 8
+    bf          r10, XUH_InProtocol     // Not a slot with split transactions
+    zext        r6, 8                   // The expected PID
+    xor         r10, r6, r7
+    bf          r10, XUH_InSplitAdvance
+    ldc         r3, DATA_PID_TOGGLE
+    eq          r10, r10, r3
+    bf          r10, XUH_InProtocol
+    ldw         r10, r4[8]
+    bf          r10, XUH_InSplitAdvance // Control endpoint: no toggle check
+    ldaw        r10, r4[11]             // A packet that was received before: drop it
+    ldc         r6, 0
+    stw         r6, r10[10]
+    bu          XUH_Pending
+XUH_InSplitAdvance:
+    ldc         r10, DATA_PID_TOGGLE
+    xor         r10, r7, r10
+    ldc         r6, XUH_SPLIT_IN_PID_FLAG
+    or          r10, r10, r6
+    stw         r10, r4[4]
+    bu          XUH_InComplete
+
+/* NAK to an IN. In a complete-split it is the answer of the device: start
+ * again. The state of a slot with no split transactions is always 0. */
+XUH_InNak:
+    ldaw        r10, r4[11]
+    ldc         r6, 0
+    stw         r6, r10[10]
+    bu          XUH_Pending
+
+/* A handshake to an IN that is not NAK or STALL. r9: 0. NYET to a
+ * complete-split: the hub has no result yet. */
+XUH_InNyet:
+    ldc         r6, USB_PIDn_NYET
+    eq          r6, r6, r7
+    bf          r6, XUH_InProtocol
+    ldaw        r10, r4[11]
+    ldw         r6, r10[10]
+    bt          r6, XUH_Defer
+    bu          XUH_InProtocol
+
+/* Data with a bad CRC. The hub keeps the data of a split transaction, so
+ * the complete-split is made again. */
+XUH_InRetry:
+    ldaw        r10, r4[11]
+    ldw         r6, r10[10]
+    bt          r6, XUH_Defer
+    bu          XUH_Pending
 
 .size XUH_IoLoop, .-XUH_IoLoop
 .cc_bottom XUH_IoLoop.func

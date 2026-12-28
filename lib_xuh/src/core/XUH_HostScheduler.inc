@@ -63,6 +63,15 @@ XUH_PendingSleep:
     stw         r10, sp[SP_SLEEPING]
     bu          XUH_EndTurn
 
+/* Defer the slot for the rest of this tick: a split transaction that the hub
+ * has accepted, or has no result for yet. */
+XUH_Defer:
+    ldw         r7, sp[SP_SLOT_BIT]
+    ldw         r3, sp[SP_DEFERRED]
+    or          r3, r3, r7
+    stw         r3, sp[SP_DEFERRED]
+    bu          XUH_EndTurn
+
 /* r9: payload bytes for IN, 0 for OUT or SETUP, or a negative error. */
 XUH_OutComplete:
 XUH_Complete:
@@ -189,6 +198,7 @@ XUH_ScanAdvanced:
     ldaw        r10, r4[11]
     ldw         r10, r10[7]             // Cancel request (word 18)
     bt          r10, XUH_Cancel
+XUH_ScanNotCancelled:
     ldw         r11, r4[9]              // ISO period in microframes
     bf          r11, XUH_ScanFound
     ldw         r10, r4[11]
@@ -317,9 +327,13 @@ XUH_TimedMiss:
 
 /* The client asked to end this transfer. Only the scan does it, between
  * transactions, so a transfer is never taken away in the middle of one: it
- * has its normal result if it completes first. At full speed this is the
- * slot's turn in the tick. */
+ * has its normal result if it completes first. That includes a split
+ * transaction that the hub has accepted: the scan makes its complete-split
+ * first. At full speed this is the slot's turn in the tick. */
 XUH_Cancel:
+    ldaw        r10, r4[11]
+    ldw         r10, r10[10]            // Split state (word 21)
+    bt          r10, XUH_ScanNotCancelled   // The hub has a transaction: get its result first
     stw         r6, sp[SP_SCAN]         // The slot had its turn: start the next scan after it
     clre
     ldc         r9, -XFER_CANCELLED

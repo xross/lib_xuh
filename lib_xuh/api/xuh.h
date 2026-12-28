@@ -61,6 +61,22 @@ int XUH_SetEndpointAddress(XUH_Ep ep, unsigned address);
  * this is XUH_SetEndpointAddress(), with the same result. */
 int XUH_BindSlot(XUH_Ep ep, unsigned deviceAddress, unsigned endpointAddress);
 
+/* Make the transfers of an idle slot split transactions, for an endpoint of
+ * a full-speed device behind a high-speed hub: the address of the hub and
+ * the number of its port (`hubPort`, 1 to 127) that the device is on. Call after
+ * XUH_BindSlot(), which gives the slot the address of the device: binding
+ * the slot again removes the split. For control and bulk endpoints only.
+ * The host gives each packet to the hub, and gets the result from the hub
+ * in a later microframe, so a packet takes two microframes or more. The
+ * calls for transfers and their results do not change. A hub that does not
+ * answer gives XUH_XFER_ERR_TIMEOUT.
+ * XUH_CancelTransfer() ends such a transfer only when the hub has no packet
+ * of it in progress.
+ * Returns 0, or -1 for an invalid or busy slot, a slot bound with
+ * XUH_SetEndpointAddress(), an ISO or interrupt slot, an invalid hub address
+ * or port, or a bus that is not high speed. */
+int XUH_ConfigureSplit(XUH_Ep ep, unsigned hubAddress, unsigned hubPort);
+
 /* Set the service interval of an idle, bound interrupt slot after
  * enumeration. Pass the endpoint descriptor's bInterval. A transfer is first
  * tried at once. When the device answers NAK, the slot then waits for a tick

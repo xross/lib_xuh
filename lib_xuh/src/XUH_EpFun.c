@@ -13,6 +13,7 @@ extern unsigned xuh_scanExtraTicks;
 #define PID_OUT   0xe1u
 #define PID_IN    0x69u
 #define PID_SETUP 0x2du
+#define PID_SPLIT 0x78u
 #define DATA0 0xc3u
 #define DATA_PID_TOGGLE 0x88u
 
@@ -46,6 +47,33 @@ static int bind(XUH_ep_info *info, unsigned device, unsigned address, unsigned c
     info->data_pid = DATA0;
     info->iso_period = 0;
     info->poll_period = 0;
+    info->split_start = info->split_complete = info->split_state = 0;
+    return 0;
+}
+
+/* A SPLIT token, as the I/O loop sends it: CRC[31:27], ET[26:25], E[24],
+ * S[23], Port[22:16], SC[15], Hub[14:8], PID[7:0]. S and E are 0: a
+ * full-speed device, and not an ISO OUT. */
+static unsigned split_token(unsigned hub, unsigned complete, unsigned port, unsigned type)
+{
+    unsigned fields = hub | (complete << 7) | (port << 8) | (type << 17);
+    unsigned crc = 0x1f;
+    for (unsigned bit = 0; bit < 19; bit++)
+        crc = (((fields >> bit) ^ crc) & 1) ? (crc >> 1) ^ 0x14 : crc >> 1;
+    return PID_SPLIT | (fields << 8) | ((crc ^ 0x1f) << 27);
+}
+
+int XUH_ConfigureSplit(XUH_Ep ep, unsigned hubAddress, unsigned hubPort)
+{
+    XUH_ep_info *info = (XUH_ep_info *)ep;
+    if (!ep || info->state != XUH_SLOT_IDLE || info->iso_period || info->poll_period ||
+        info->dev_addr == XUH_SLOT_DEFAULT_DEVICE || XUH_GetDeviceSpeed() != XUH_SPEED_HIGH ||
+        hubAddress > 127 || !hubPort || hubPort > 127) return -1;
+    unsigned type = info->ep_addr ? 2 : 0; /* Bulk or control */
+    info->split_start = split_token(hubAddress, 0, hubPort, type);
+    info->split_complete = split_token(hubAddress, 1, hubPort, type);
+    info->split_state = 0;
+    if (info->is_in) info->data_pid = (info->data_pid & 0xffu) | XUH_SPLIT_IN_PID_FLAG;
     return 0;
 }
 
@@ -66,7 +94,8 @@ int XUH_ConfigureInterruptEndpoint(XUH_Ep ep, unsigned interval)
     unsigned speed = XUH_GetDeviceSpeed();
     unsigned ticks;
 
-    if (!ep || info->state != XUH_SLOT_IDLE || !info->ep_addr || info->iso_period || !interval)
+    if (!ep || info->state != XUH_SLOT_IDLE || !info->ep_addr || info->iso_period || !interval ||
+        info->split_start)
         return -1;
     if (speed == XUH_SPEED_HIGH) {
         /* bInterval is an exponent: 2^(bInterval - 1) microframes */
@@ -89,7 +118,7 @@ int XUH_ConfigureIsoEndpoint(XUH_Ep ep, unsigned maxPacketSize, unsigned interva
 {
     XUH_ep_info *info = (XUH_ep_info *)ep;
     /* Check the raw wMaxPacketSize so high-bandwidth encodings are rejected. */
-    if (!ep || info->state != XUH_SLOT_IDLE || !info->ep_addr ||
+    if (!ep || info->state != XUH_SLOT_IDLE || !info->ep_addr || info->split_start ||
         XUH_GetDeviceSpeed() != XUH_SPEED_HIGH ||
         !maxPacketSize || maxPacketSize > 1024 || !interval || interval > 16) return -1;
     info->data_pid = DATA0;
@@ -123,6 +152,7 @@ static int submit(XUH_ep_info *info, unsigned char buffer[], unsigned length,
         info->tail_length_bytes = (length & 3u) << 5;
     }
     info->cancel = 0; /* A request for the transfer before does not end this one */
+    info->split_state = 0;
     info->state = state;
     __asm__ volatile("" ::: "memory");
     *(volatile unsigned *)info->chan_array_ptr = (unsigned)info;

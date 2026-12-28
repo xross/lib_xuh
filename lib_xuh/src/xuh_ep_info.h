@@ -42,6 +42,18 @@
 #ifndef XUH_HS_RETRY_TICKS
 #define XUH_HS_RETRY_TICKS 1000
 #endif
+/* Gap after a split token before the token that follows it, from the time
+ * that the port has no more data: 150 ns. With the instructions that follow,
+ * the gap on the bus is between the 88 and the 192 bit times (183 and 400 ns)
+ * that USB 2.0 gives a host. */
+#ifndef XUH_HS_SPLIT_GAP_TICKS
+#define XUH_HS_SPLIT_GAP_TICKS 15
+#endif
+
+/* In data_pid of an IN slot with split transactions. The expected PID then
+ * never matches, which takes a received data packet off the path that sends
+ * an ACK: the hub gets no handshake for the data of a complete-split. */
+#define XUH_SPLIT_IN_PID_FLAG 0x100
 #define XUH_SCAN_FREE_SLOTS   8
 #define XUH_SCAN_SLOT_TICKS   17
 
@@ -67,6 +79,10 @@ typedef struct XUH_ep_info
     unsigned dev_addr;             // 16 Device address, or XUH_SLOT_DEFAULT_DEVICE
     unsigned poll_period;          // 17 Ticks between tries after a NAK (a power of two), or 0
     unsigned cancel;               // 18 Set by the client to make the scheduler end the transfer
+    unsigned split_start;          // 19 Start-split token, or 0 for a slot with no split transactions
+    unsigned split_complete;       // 20 Complete-split token
+    unsigned split_state;          // 21 1 after a start-split that the hub accepted. The scheduler
+                                   //    owns it while a transfer is active
 } XUH_ep_info;
 #endif
 

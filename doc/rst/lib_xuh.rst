@@ -481,6 +481,40 @@ lets an exerciser prepare packets independently and check the actual service
 ticks. It does not set token order or offsets within a microframe. Those
 controls require a programmable scheduler.
 
+Split transactions
+------------------
+
+A full-speed device behind a high-speed hub does not see the high-speed bus.
+The host gives each of its transactions to the hub (a start-split), the hub
+makes the transaction on its full-speed port, and the host gets the result
+from the hub in a later microframe (a complete-split).
+
+``XUH_ConfigureSplit()`` makes the transfers of a slot split transactions. It
+takes the address of the hub and the number of the hub port that the device
+is on. Call it after ``XUH_BindSlot()``, which gives the slot the address of
+the device:
+
+.. code-block:: c
+
+    XUH_BindSlot(bulk_in, 9, 0x82);         /* Endpoint 0x82 of device 9 */
+    XUH_ConfigureSplit(bulk_in, 3, 2);      /* On port 2 of the hub at address 3 */
+
+The calls for transfers and their results do not change. The differences are:
+
+* A packet takes two microframes or more: the complete-split is made in the
+  microframe after the start-split, and again in the next one while the hub
+  answers that it has no result yet.
+* When the device answers NAK, the host makes a new start-split after
+  10 µs, as for a refused packet without a split.
+* ``XUH_CancelTransfer()`` ends the transfer only when the hub has no packet
+  of it in progress, so that no result stays in the hub.
+* A hub that does not answer gives ``XUH_XFER_ERR_TIMEOUT``. The host does
+  not try a complete-split again after a timeout.
+
+Split transactions are for control and bulk endpoints of full-speed devices.
+Interrupt and ISO endpoints, and low-speed devices, are not supported. The
+host core does not yet use this function: see `Devices behind a hub`_.
+
 Mass storage
 ============
 
