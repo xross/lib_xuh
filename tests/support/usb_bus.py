@@ -185,10 +185,13 @@ class Bus(HighSpeedDevice):
                 self.finish()
                 return
             assert packet == data_packet(transfer["pid"], packet[1:-2]), f"{device.name}: data {packet.hex()}"
+            # Whole packets of the device's control packet size, then the rest
+            remaining = request[4] - len(transfer["data"])
+            assert len(packet) - 3 == min(remaining, device.max_packet_0), \
+                f"{device.name}: control OUT packet of {len(packet) - 3} bytes, {remaining} to come"
             self.handshake(ACK)
             transfer["pid"] = DATA0 if transfer["pid"] == DATA1 else DATA1
             transfer["data"] += packet[1:-2]
-            assert len(transfer["data"]) <= request[4], f"{device.name}: more data than wLength"
             if len(transfer["data"]) == request[4]:
                 transfer["reply"] = device.control(*request, transfer["data"])
                 transfer["stage"] = "status-in"
