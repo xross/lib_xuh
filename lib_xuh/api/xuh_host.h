@@ -21,7 +21,8 @@
 #include "xuh_config.h"
 
 /* Result of host and class driver calls. XUH_Host_TransferStatus() maps
- * ISO CRC and size errors to XUH_ERR_IO. Disconnection is not yet detected. */
+ * ISO CRC and size errors to XUH_ERR_IO. The disconnection of a device is
+ * not yet detected by the transfers. */
 typedef enum {
     XUH_OK = 0,
     XUH_ERR_PROTOCOL,     /* Malformed or short descriptor or reply */
@@ -30,7 +31,7 @@ typedef enum {
     XUH_ERR_IO,           /* A transfer or command failed */
     XUH_ERR_TIMEOUT,      /* No response from the device */
     XUH_ERR_STALL,        /* The device answered STALL */
-    XUH_ERR_DISCONNECTED  /* Reserved */
+    XUH_ERR_DISCONNECTED  /* No device on a hub port. Otherwise reserved */
 } XUH_Status;
 
 /* bmAttributes transfer type of an endpoint */

@@ -44,6 +44,26 @@
 #define XUH_ATTACH_SETTLE_TICKS 30000000
 #endif
 
+/* Most downstream ports of a hub that XUH_Hub_Open() accepts. The status
+ * change packet has one bit for each port and one for the hub. */
+#ifndef XUH_HUB_MAX_PORTS
+#define XUH_HUB_MAX_PORTS 7
+#endif
+
+/* Times of the hub driver, in ticks of the 100 MHz reference clock: for the
+ * devices to connect after the port power is good (100 ms), between two
+ * reads of the port status during a port reset (10 ms), and for a device to
+ * recover after its port reset (20 ms). */
+#ifndef XUH_HUB_CONNECT_TICKS
+#define XUH_HUB_CONNECT_TICKS 10000000
+#endif
+#ifndef XUH_HUB_RESET_POLL_TICKS
+#define XUH_HUB_RESET_POLL_TICKS 1000000
+#endif
+#ifndef XUH_HUB_RESET_RECOVERY_TICKS
+#define XUH_HUB_RESET_RECOVERY_TICKS 2000000
+#endif
+
 /* 1: lib_xuh provides the FatFs disk I/O functions (disk_initialize() and so
  * on) for a mass storage device; see xuh_msc.h. The application must
  * then list lib_fatfs in its own dependencies: lib_xuh does not depend on it. */

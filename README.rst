@@ -27,8 +27,9 @@ It is intended for applications that need direct access to USB host endpoints an
 transfer control.
 
 The ``lib_xuh`` module provides the USB host transport, a host core that
-enumerates the attached device and describes it to the application, and a
-read-only mass storage class driver with optional FatFs disk functions.
+enumerates the attached device and describes it to the application, a hub
+class driver, and a read-only mass storage class driver with optional FatFs
+disk functions.
 
 There are two examples for XK-EVK-XU316: ``app_xuh_msc``, a basic mass
 storage example that lists a directory and prints a text file, and
@@ -105,10 +106,9 @@ Known issues
   (`#15 <https://github.com/xross/lib_xuh/issues/15>`__)
   and requires 512-byte blocks
   (`#16 <https://github.com/xross/lib_xuh/issues/16>`__).
-* There is no USB hub driver. The host core can enumerate the devices behind
-  a high-speed hub when the application makes the hub requests, but not a
-  full-speed or low-speed device there
-  (`#18 <https://github.com/xross/lib_xuh/issues/18>`__).
+* The hub driver does not support a full-speed or low-speed device behind a
+  high-speed hub, a hub behind a hub, or the release of a device that is
+  removed (`#18 <https://github.com/xross/lib_xuh/issues/18>`__).
 * Mass storage is the only class driver; other classes can use the host core
   and transport directly
   (`#20 <https://github.com/xross/lib_xuh/issues/20>`__).

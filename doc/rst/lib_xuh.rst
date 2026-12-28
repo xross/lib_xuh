@@ -7,13 +7,15 @@ lib_xuh: USB host library
 Introduction
 ************
 
-``lib_xuh`` is a USB host library for XMOS XS2 and XS3 devices. It provides three
+``lib_xuh`` is a USB host library for XMOS XS2 and XS3 devices. It provides these
 layers:
 
 * the USB host transport: the host controller task and single-packet transfers
   (``xuh.h``);
 * the host core, which waits for a device, enumerates it and describes its
   interfaces and endpoints to the application (``xuh_host.h``);
+* a hub class driver for high-speed devices behind a high-speed hub
+  (``xuh_hub.h``);
 * a read-only mass storage class driver (``xuh_msc.h``), with optional FatFs
   disk functions.
 
@@ -137,11 +139,56 @@ The devices on a bus share the channel slots given to ``XUH_Host_Init()``:
 After the first call, the contexts of different devices can be used from
 different tasks on the tile. The first call takes one lock resource.
 
-The library does not yet have a hub driver: the application makes the hub
-requests. Only one device can have address 0, so reset one port at a time. A
-device must have the speed of the first device: a full-speed or low-speed
-device behind a high-speed hub needs split transactions, which are not
-supported.
+The hub driver makes the hub requests and this call: see `Hub driver`_. Only
+one device can have address 0, so reset one port at a time. A device must have
+the speed of the first device: a full-speed or low-speed device behind a
+high-speed hub needs split transactions, which are not supported.
+
+Hub driver
+==========
+
+``xuh_hub.h`` has a driver for the hub class. ``XUH_Hub_Open()`` reads the hub
+descriptor, gives power to every port and waits for the devices to connect.
+``XUH_Hub_EnumeratePort()`` resets one port, waits for the device to recover
+and enumerates it with ``XUH_Host_EnumerateChild()``:
+
+.. code-block:: c
+
+    XUH_Host host, child[4];
+    XUH_Device hub_device, device;
+    XUH_Hub hub;
+
+    XUH_Host_WaitForDevice(&host, &hub_device);
+    if (XUH_Hub_Open(&hub, &host, &hub_device) == XUH_OK) {
+        for (unsigned port = 1; port <= hub.portCount; port++) {
+            XUH_Status status = XUH_Hub_EnumeratePort(&hub, port, &child[port - 1], &device);
+            if (status == XUH_OK) {
+                /* Offer `device` to a class driver, with child[port - 1] */
+            }
+        }
+    }
+
+``XUH_Hub_EnumeratePort()`` returns ``XUH_ERR_DISCONNECTED`` for a port with
+no device, and ``XUH_ERR_UNSUPPORTED`` for a device that does not have the
+speed of the hub. It disables the port again if the device cannot be
+enumerated, so that the device does not answer at address 0 when the next
+port is reset.
+
+``XUH_Hub_WaitForChange()`` waits, with a timeout, for the hub to report a
+change on a port, such as a device that is connected or removed after the
+start. The first call claims one IN channel slot for the status change
+endpoint of the hub, with the service interval of that endpoint. Read what
+changed with ``XUH_Hub_GetPortStatus()``. A change is reported again until it
+is cleared: ``XUH_Hub_EnumeratePort()`` clears the changes of its port, and
+``XUH_Hub_ClearPortChanges()`` clears them without a reset.
+
+Limits of the driver:
+
+* A full-speed or low-speed device behind a high-speed hub is not supported.
+* A hub behind a hub is not supported.
+* The removal of a device is reported, but its host context, its address and
+  its channel slots are not released.
+* The driver does not check the bus current that the devices take.
 
 Full-speed devices
 ==================
@@ -514,6 +561,20 @@ application ``xuh_conf.h``.
      - 30000000
      - Time for an attached device to settle before the first transfer, in
        10 ns ticks
+   * - ``XUH_HUB_MAX_PORTS``
+     - 7
+     - Most ports of a hub that the hub driver accepts
+   * - ``XUH_HUB_CONNECT_TICKS``
+     - 10000000
+     - Time for devices to connect after a hub gives power to its ports, in
+       10 ns ticks
+   * - ``XUH_HUB_RESET_POLL_TICKS``
+     - 1000000
+     - Time between two reads of the port status during a port reset, in
+       10 ns ticks
+   * - ``XUH_HUB_RESET_RECOVERY_TICKS``
+     - 2000000
+     - Time for a device to recover after its port reset, in 10 ns ticks
    * - ``XUH_MSC_FATFS``
      - 0
      - Provide the FatFs disk functions

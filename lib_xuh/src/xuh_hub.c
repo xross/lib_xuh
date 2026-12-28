@@ -1,0 +1,193 @@
+#include <string.h>
+#include <xcore/hwtimer.h>
+
+#include "xuh_hub.h"
+
+enum {
+    /* bmRequestType */
+    HUB_IN = 0xa0,
+    PORT_IN = 0xa3,
+    PORT_OUT = 0x23,
+
+    REQ_GET_STATUS = 0,
+    REQ_CLEAR_FEATURE = 1,
+    REQ_SET_FEATURE = 3,
+    REQ_GET_DESCRIPTOR = 6,
+
+    DESC_HUB = 0x29,
+    HUB_DESC_BYTES = 7,     /* Before the bitmaps of the ports */
+
+    /* Port features */
+    FEATURE_ENABLE = 1,
+    FEATURE_RESET = 4,
+    FEATURE_POWER = 8,
+    FEATURE_C_CONNECTION = 16,
+    FEATURE_C_ENABLE = 17,
+    FEATURE_C_SUSPEND = 18,
+    FEATURE_C_OVER_CURRENT = 19,
+    FEATURE_C_RESET = 20,
+
+    RESET_POLLS = 50
+};
+
+static void wait_ticks(unsigned ticks)
+{
+    hwtimer_t timer = hwtimer_alloc();
+    hwtimer_delay(timer, ticks);
+    hwtimer_free(timer);
+}
+
+static XUH_Status set_port_feature(XUH_Hub *hub, unsigned port, unsigned feature)
+{
+    return XUH_Host_ControlNoData(hub->host, PORT_OUT, REQ_SET_FEATURE, feature, port);
+}
+
+static XUH_Status clear_port_feature(XUH_Hub *hub, unsigned port, unsigned feature)
+{
+    return XUH_Host_ControlNoData(hub->host, PORT_OUT, REQ_CLEAR_FEATURE, feature, port);
+}
+
+XUH_Status XUH_Hub_Open(XUH_Hub *hub, XUH_Host *host, const XUH_Device *device)
+{
+    uint8_t desc[HUB_DESC_BYTES];
+    unsigned received;
+    XUH_Status status;
+
+    memset(hub, 0, sizeof(*hub));
+    int index = XUH_Device_FindInterface(device, XUH_HUB_CLASS, -1, -1);
+    if (index < 0) return XUH_ERR_UNSUPPORTED;
+    hub->host = host;
+    hub->speed = device->speed;
+    const XUH_InterfaceInfo *interface = &device->interfaces[index];
+    for (unsigned i = 0; i < interface->endpointCount; i++) {
+        const XUH_EndpointInfo *endpoint = &interface->endpoints[i];
+        if ((endpoint->address & XUH_DIR_IN) &&
+            (endpoint->attributes & XUH_EP_TYPE_MASK) == XUH_EP_TYPE_INTERRUPT) {
+            hub->statusAddress = endpoint->address;
+            hub->statusInterval = endpoint->interval;
+            break;
+        }
+    }
+
+    status = XUH_Host_ControlIn(host, HUB_IN, REQ_GET_DESCRIPTOR, DESC_HUB << 8, 0,
+                                desc, sizeof(desc), &received);
+    if (status != XUH_OK) return status;
+    if (received != sizeof(desc) || desc[1] != DESC_HUB || !desc[2]) return XUH_ERR_PROTOCOL;
+    if (desc[2] > XUH_HUB_MAX_PORTS) return XUH_ERR_NO_RESOURCE;
+    hub->portCount = desc[2];
+    hub->characteristics = (uint16_t)(desc[3] | (desc[4] << 8));
+    hub->busCurrent = desc[6];
+
+    for (unsigned port = 1; port <= hub->portCount; port++) {
+        status = set_port_feature(hub, port, FEATURE_POWER);
+        if (status != XUH_OK) return status;
+    }
+    /* bPwrOn2PwrGood is in units of 2 ms */
+    wait_ticks(desc[5] * 200000u + XUH_HUB_CONNECT_TICKS);
+    return XUH_OK;
+}
+
+XUH_Status XUH_Hub_GetPortStatus(XUH_Hub *hub, unsigned port, unsigned *status, unsigned *change)
+{
+    uint8_t data[4];
+    unsigned received;
+
+    *status = *change = 0;
+    if (!port || port > hub->portCount) return XUH_ERR_PROTOCOL;
+    XUH_Status result = XUH_Host_ControlIn(hub->host, PORT_IN, REQ_GET_STATUS, 0, port,
+                                           data, sizeof(data), &received);
+    if (result != XUH_OK) return result;
+    if (received != sizeof(data)) return XUH_ERR_PROTOCOL;
+    *status = data[0] | ((unsigned)data[1] << 8);
+    *change = data[2] | ((unsigned)data[3] << 8);
+    return XUH_OK;
+}
+
+XUH_Status XUH_Hub_ClearPortChanges(XUH_Hub *hub, unsigned port, unsigned change)
+{
+    static const uint8_t features[] = {FEATURE_C_CONNECTION, FEATURE_C_ENABLE, FEATURE_C_SUSPEND,
+                                       FEATURE_C_OVER_CURRENT, FEATURE_C_RESET};
+
+    if (!port || port > hub->portCount) return XUH_ERR_PROTOCOL;
+    for (unsigned bit = 0; bit < sizeof(features); bit++) {
+        if (!(change & (1u << bit))) continue;
+        XUH_Status status = clear_port_feature(hub, port, features[bit]);
+        if (status != XUH_OK) return status;
+    }
+    return XUH_OK;
+}
+
+/* Reset the port and wait until the hub has completed the reset. */
+static XUH_Status reset_port(XUH_Hub *hub, unsigned port, unsigned *portStatus)
+{
+    unsigned change;
+    XUH_Status status = set_port_feature(hub, port, FEATURE_RESET);
+
+    for (unsigned poll = 0; status == XUH_OK && poll < RESET_POLLS; poll++) {
+        wait_ticks(XUH_HUB_RESET_POLL_TICKS);
+        status = XUH_Hub_GetPortStatus(hub, port, portStatus, &change);
+        if (status == XUH_OK && (change & XUH_HUB_CHANGE_RESET) && !(*portStatus & XUH_HUB_PORT_RESET))
+            return XUH_Hub_ClearPortChanges(hub, port, change);
+    }
+    return status == XUH_OK ? XUH_ERR_TIMEOUT : status;
+}
+
+XUH_Status XUH_Hub_EnumeratePort(XUH_Hub *hub, unsigned port, XUH_Host *child, XUH_Device *device)
+{
+    unsigned portStatus, change;
+    XUH_Status status;
+
+    memset(device, 0, sizeof(*device));
+    status = XUH_Hub_GetPortStatus(hub, port, &portStatus, &change);
+    if (status != XUH_OK) return status;
+    if (!(portStatus & XUH_HUB_PORT_CONNECTION)) {
+        status = XUH_Hub_ClearPortChanges(hub, port, change);
+        return status == XUH_OK ? XUH_ERR_DISCONNECTED : status;
+    }
+
+    status = reset_port(hub, port, &portStatus);
+    if (status == XUH_OK) {
+        unsigned high = (portStatus & XUH_HUB_PORT_HIGH_SPEED) != 0;
+        if (!(portStatus & XUH_HUB_PORT_CONNECTION)) {
+            status = XUH_ERR_DISCONNECTED;
+        } else if (!(portStatus & XUH_HUB_PORT_ENABLE)) {
+            status = XUH_ERR_IO;
+        } else if ((portStatus & XUH_HUB_PORT_LOW_SPEED) || high != (hub->speed == XUH_SPEED_HIGH)) {
+            status = XUH_ERR_UNSUPPORTED;
+        } else {
+            wait_ticks(XUH_HUB_RESET_RECOVERY_TICKS);
+            status = XUH_Host_EnumerateChild(hub->host, child, device);
+        }
+    }
+    /* A port that stays enabled has a device that can answer at address 0,
+     * or at the address that it was given: take it off the bus. */
+    if (status != XUH_OK) clear_port_feature(hub, port, FEATURE_ENABLE);
+    return status;
+}
+
+XUH_Status XUH_Hub_WaitForChange(XUH_Hub *hub, unsigned ticks, unsigned *ports)
+{
+    int result;
+
+    *ports = 0;
+    if (!hub->statusIn) {
+        if (!hub->statusAddress) return XUH_ERR_UNSUPPORTED;
+        XUH_Ep ep;
+        XUH_Status status = XUH_Host_ClaimEndpoint(hub->host, hub->statusAddress, &ep);
+        if (status != XUH_OK) return status;
+        if (XUH_ConfigureInterruptEndpoint(ep, hub->statusInterval)) return XUH_ERR_PROTOCOL;
+        hub->statusIn = ep;
+    }
+    if (!hub->statusActive) {
+        result = XUH_InTransfer_Start(hub->statusIn, (unsigned char *)hub->statusData);
+        if (result < 0) return XUH_Host_TransferStatus(result);
+        hub->statusActive = 1;
+    }
+    if (!XUH_InTransfer_WaitFor(hub->statusIn, ticks, &result)) return XUH_ERR_TIMEOUT;
+    hub->statusActive = 0;
+    if (result < 0) return XUH_Host_TransferStatus(result);
+    /* One bit for the hub and one for each port, in whole bytes */
+    const uint8_t *data = (const uint8_t *)hub->statusData;
+    for (int i = 0; i < result && i < 2; i++) *ports |= (unsigned)data[i] << (8 * i);
+    return XUH_OK;
+}

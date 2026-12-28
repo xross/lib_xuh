@@ -1,0 +1,101 @@
+/* USB hub class driver: port power, port reset and the enumeration of the
+ * devices behind a hub.
+ *
+ * C API, with the same threading rules as xuh_host.h.
+ *
+ *     XUH_Hub hub;
+ *     XUH_Host child[4];
+ *     XUH_Device device;
+ *     if (XUH_Hub_Open(&hub, &host, &hub_device) == XUH_OK) {
+ *         for (unsigned port = 1; port <= hub.portCount; port++) {
+ *             if (XUH_Hub_EnumeratePort(&hub, port, &child[port - 1], &device) == XUH_OK) {
+ *                 // Offer `device` to a class driver, with child[port - 1]
+ *             }
+ *         }
+ *     }
+ *
+ * A device behind the hub must have the speed of the hub: a full-speed or
+ * low-speed device behind a high-speed hub needs split transactions, which
+ * are not supported. A hub behind a hub is not supported. The removal of a
+ * device is reported by XUH_Hub_WaitForChange(), but the host context and
+ * the channel slots of the device are not released.
+ */
+#ifndef XUH_HUB_H_
+#define XUH_HUB_H_
+
+#include <stdint.h>
+#include "xuh_host.h"
+
+#define XUH_HUB_CLASS 0x09
+
+/* wPortStatus bits, as XUH_Hub_GetPortStatus() returns them in `*status` */
+#define XUH_HUB_PORT_CONNECTION   0x0001 /* A device is on the port */
+#define XUH_HUB_PORT_ENABLE       0x0002 /* The port passes packets: it was reset */
+#define XUH_HUB_PORT_OVER_CURRENT 0x0008
+#define XUH_HUB_PORT_RESET        0x0010 /* Reset in progress */
+#define XUH_HUB_PORT_POWER        0x0100
+#define XUH_HUB_PORT_LOW_SPEED    0x0200
+#define XUH_HUB_PORT_HIGH_SPEED   0x0400 /* Neither speed bit: full speed */
+
+/* wPortChange bits, in `*change` */
+#define XUH_HUB_CHANGE_CONNECTION   0x0001
+#define XUH_HUB_CHANGE_ENABLE       0x0002
+#define XUH_HUB_CHANGE_OVER_CURRENT 0x0008
+#define XUH_HUB_CHANGE_RESET        0x0010
+
+#ifndef __XC__
+
+/* An open hub. Treat all but portCount, busCurrent and characteristics as
+ * private. */
+typedef struct {
+    XUH_Host *host;
+    uint8_t portCount;        /* Downstream ports, numbered from 1 */
+    uint8_t busCurrent;       /* bHubContrCurrent: mA that the hub itself draws */
+    uint16_t characteristics; /* wHubCharacteristics */
+    uint8_t speed;            /* Of the hub: XUH_SPEED_HIGH or XUH_SPEED_FULL */
+    uint8_t statusAddress;    /* Status change endpoint */
+    uint8_t statusInterval;
+    uint8_t statusActive;     /* A transfer is started on statusIn */
+    XUH_Ep statusIn;          /* 0 until XUH_Hub_WaitForChange() claims a slot */
+    uint32_t statusData[4];   /* The packet of that transfer */
+} XUH_Hub;
+
+/* Open the hub class interface of an enumerated device: read the hub
+ * descriptor, give power to every port and wait until the power is good and
+ * the devices have had time to connect (XUH_HUB_CONNECT_TICKS).
+ * Returns XUH_ERR_UNSUPPORTED, without using the bus, if the device is not a
+ * hub, and XUH_ERR_NO_RESOURCE if it has more than XUH_HUB_MAX_PORTS ports.
+ * Uses no channel slot. */
+XUH_Status XUH_Hub_Open(XUH_Hub *hub, XUH_Host *host, const XUH_Device *device);
+
+/* Read the status and the change bits of `port` (1 to hub->portCount). */
+XUH_Status XUH_Hub_GetPortStatus(XUH_Hub *hub, unsigned port, unsigned *status, unsigned *change);
+
+/* Reset `port`, wait for the device to recover and enumerate it, as
+ * XUH_Host_EnumerateChild() does: `child` becomes the host context of the
+ * device, which `device` describes. Only one device can have address 0, so
+ * enumerate one port at a time.
+ * Returns XUH_ERR_DISCONNECTED if no device is on the port,
+ * XUH_ERR_UNSUPPORTED if the device does not have the speed of the hub, and
+ * XUH_ERR_TIMEOUT if the reset does not complete. The port is disabled again
+ * if the device cannot be enumerated. */
+XUH_Status XUH_Hub_EnumeratePort(XUH_Hub *hub, unsigned port, XUH_Host *child, XUH_Device *device);
+
+/* Wait up to `ticks` reference clock ticks (any 32-bit value) for the hub to
+ * report a change on its status change endpoint. Returns XUH_OK with a bit
+ * for each port that has a change in `*ports` (bit 1 for port 1; bit 0 is
+ * the hub itself), or XUH_ERR_TIMEOUT if there is none. Read the change with
+ * XUH_Hub_GetPortStatus(). A change bit stays set, and is reported again,
+ * until it is cleared: XUH_Hub_EnumeratePort() clears the bits of its port,
+ * and XUH_Hub_ClearPortChanges() clears them without a reset.
+ * The first call claims one IN channel slot and keeps it, with a transfer
+ * active between calls. It needs one free hardware timer on the tile during
+ * the wait. */
+XUH_Status XUH_Hub_WaitForChange(XUH_Hub *hub, unsigned ticks, unsigned *ports);
+
+/* Clear the change bits in `change` (as from XUH_Hub_GetPortStatus()) of
+ * `port`. */
+XUH_Status XUH_Hub_ClearPortChanges(XUH_Hub *hub, unsigned port, unsigned change);
+
+#endif /* __XC__ */
+#endif

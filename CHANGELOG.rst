@@ -8,6 +8,9 @@ UNRELEASED
   * ADDED:     Configuration option XUH_ATTACH_SETTLE_TICKS
   * ADDED:     Full-speed devices on XCORE.AI: a device that does not answer
     the reset with a high-speed chirp is run at full speed
+  * ADDED:     Hub class driver (xuh_hub.h): port power, port reset, port
+    status, status change reports and the enumeration of the high-speed
+    devices behind a high-speed hub
   * ADDED:     Multiple transactions per high-speed microframe. A slot that
     needs a retry waits until the next microframe without blocking other slots
   * ADDED:     Simulator tests of full-speed transfers, of every answer a device
