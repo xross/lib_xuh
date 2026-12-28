@@ -389,7 +389,10 @@ class Bus(HighSpeedDevice):
         self.split_gaps.append(self.gap / FS_PER_NS)
         pid, address, endpoint = self.parse_token(following)
         device = hub.ports[port - 1] if 1 <= port <= len(hub.ports) else None
-        assert device is not None and device.tt is hub and device.address == address, \
+        # The address is that of the start-split: the status stage of
+        # SET_ADDRESS changes it before its complete-split
+        assert device is not None and device.tt is hub and \
+            (device.address == address or (complete and (port, following) in hub.results)), \
             f"Split transaction to port {port} of {hub.name} for address {address}"
         assert not (value >> 15) & 3, f"Speed and end bits of the SPLIT token {packet.hex()}"
         assert value >> 17 == (2 if endpoint else 0), \
