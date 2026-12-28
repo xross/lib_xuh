@@ -100,7 +100,8 @@ typedef struct XUH_Host {
     uint8_t outCount, inCount;
     uint8_t outClaimed, inClaimed; /* One bit per slot */
     uint8_t maxPacketSize0;
-    uint8_t enumerated;
+    uint8_t enumerated;            /* An enumeration was started */
+    uint8_t configured;            /* It was successful */
     uint8_t address;               /* Of this device, or 0 before it has one */
     uint8_t children;              /* Addresses given by XUH_Host_EnumerateChild() */
     struct XUH_Host *bus;          /* The context that has the slots, or NULL if this one has */
@@ -158,8 +159,8 @@ XUH_Status XUH_Host_WaitForDevice(XUH_Host *host, XUH_Device *device);
  * device. Other tasks on the tile can then use the contexts of the children.
  * The first call takes one lock resource and keeps it.
  *
- * Returns XUH_ERR_UNSUPPORTED before the first device is enumerated, and
- * XUH_ERR_NO_RESOURCE if no lock or address is free. */
+ * Returns XUH_ERR_UNSUPPORTED if the first device was not enumerated with
+ * success, and XUH_ERR_NO_RESOURCE if no lock or address is free. */
 XUH_Status XUH_Host_EnumerateChild(XUH_Host *parent, XUH_Host *child, XUH_Device *device);
 
 /* Index in device->interfaces[] of the first interface with this class,

@@ -318,6 +318,7 @@ static XUH_Status enumerate(XUH_Host *host, XUH_Device *device, unsigned address
     XUH_Status status;
 
     host->address = 0;
+    host->configured = 0;
     host->maxPacketSize0 = EP0_PACKET_MAX;
 
     /* The first eight bytes of the device descriptor give the control
@@ -363,8 +364,10 @@ static XUH_Status enumerate(XUH_Host *host, XUH_Device *device, unsigned address
     status = parse_configuration(device, config, total);
     if (status != XUH_OK) return status;
 
-    return XUH_Host_ControlNoData(host, 0, REQ_SET_CONFIGURATION,
-                                  device->configurationValue, 0);
+    status = XUH_Host_ControlNoData(host, 0, REQ_SET_CONFIGURATION,
+                                    device->configurationValue, 0);
+    if (status == XUH_OK) host->configured = 1;
+    return status;
 }
 
 XUH_Status XUH_Host_WaitForDevice(XUH_Host *host, XUH_Device *device)
@@ -390,7 +393,7 @@ XUH_Status XUH_Host_EnumerateChild(XUH_Host *parent, XUH_Host *child, XUH_Device
     XUH_Host *bus = bus_of(parent);
 
     memset(device, 0, sizeof(*device));
-    if (!bus->enumerated || !bus->address) return XUH_ERR_UNSUPPORTED;
+    if (!bus->configured) return XUH_ERR_UNSUPPORTED;
     if (!bus->lock) {
         /* Only the task of the first device uses the slots until now */
         bus->lock = lock_alloc();
