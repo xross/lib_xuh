@@ -436,6 +436,8 @@ static XUH_Status enumerate(XUH_Host *host, XUH_Device *device, unsigned address
     status = get_descriptor(host, DESC_CONFIGURATION, config, total);
     if (status != XUH_OK) return status;
     device->configurationValue = config[5];
+    device->attributes = config[7];
+    device->maxPower = config[8];
     status = parse_configuration(device, config, total);
     if (status != XUH_OK) return status;
 

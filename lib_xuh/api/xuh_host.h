@@ -42,6 +42,8 @@ typedef enum {
 #define XUH_EP_TYPE_INTERRUPT   0x03
 /* Direction bit of bEndpointAddress and of bmRequestType */
 #define XUH_DIR_IN              0x80
+/* bmAttributes of a configuration: the device has its own power supply */
+#define XUH_CONFIG_SELF_POWERED 0x40
 
 typedef struct {
     uint8_t address;        /* bEndpointAddress, including the direction bit */
@@ -67,6 +69,8 @@ typedef struct {
     uint8_t address;
     uint8_t maxPacketSize0;
     uint8_t configurationValue;
+    uint8_t attributes;     /* bmAttributes of the configuration */
+    uint8_t maxPower;       /* bMaxPower: the bus current that it takes, in units of 2 mA */
     /* Entries used in interfaces[], one for each interface descriptor in the
      * configuration (so one for each alternate setting). Interface and
      * endpoint descriptors beyond the configured limits are not recorded. */
