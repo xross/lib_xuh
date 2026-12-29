@@ -88,7 +88,14 @@ XUH_Status XUH_Hub_GetPortStatus(XUH_Hub *hub, unsigned port, unsigned *status, 
  * XUH_ERR_UNSUPPORTED if the device does not have the speed of the hub, and
  * XUH_ERR_TIMEOUT if the reset does not complete. The port is disabled again
  * if the device cannot be enumerated. If that request fails, the next call
- * makes it again, and returns its error if it fails again. */
+ * makes it again, and returns its error if it fails again.
+ *
+ * The call clears the connection report of the port only before it waits
+ * for a stable connection, and it reads the port status again after that.
+ * If the connection changes during a port reset, or between two tries, the
+ * call returns XUH_ERR_DISCONNECTED and leaves the report: the hub then
+ * reports the port again (XUH_Hub_WaitForChange()), also when the device
+ * left and did not come back. */
 XUH_Status XUH_Hub_EnumeratePort(XUH_Hub *hub, unsigned port, XUH_Host *child, XUH_Device *device);
 
 /* Wait up to `ticks` reference clock ticks (any 32-bit value) for the hub to
@@ -97,7 +104,9 @@ XUH_Status XUH_Hub_EnumeratePort(XUH_Hub *hub, unsigned port, XUH_Host *child, X
  * the hub itself), or XUH_ERR_TIMEOUT if there is none. Read the change with
  * XUH_Hub_GetPortStatus(). A change bit stays set, and is reported again,
  * until it is cleared: XUH_Hub_EnumeratePort() clears the bits of its port,
- * and XUH_Hub_ClearPortChanges() clears them without a reset.
+ * and XUH_Hub_ClearPortChanges() clears them without a reset. The hub gives
+ * its reports at the interval of its endpoint, so a report can be older than
+ * a call that has cleared the change since: the port status is what counts.
  * Returns XUH_ERR_PROTOCOL for a report that is too short to have a bit for
  * each port.
  * The first call claims one IN channel slot and keeps it, with a transfer

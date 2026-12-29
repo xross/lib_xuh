@@ -154,10 +154,15 @@ static XUH_Status reset_port(XUH_Hub *hub, unsigned port, unsigned *portStatus)
         wait_ticks(XUH_HUB_RESET_POLL_TICKS);
         status = XUH_Hub_GetPortStatus(hub, port, portStatus, &change);
         if (status != XUH_OK) break;
-        if (!(*portStatus & XUH_HUB_PORT_CONNECTION)) {
-            /* The device left during the reset: the hub does not then report
-             * the end of the reset */
-            status = XUH_Hub_ClearPortChanges(hub, port, change);
+        if (!(*portStatus & XUH_HUB_PORT_CONNECTION) || (change & XUH_HUB_CHANGE_CONNECTION))
+        {
+            /* The device left during the reset, or left and came back: the
+             * hub does not then report the end of the reset. Leave the
+             * connection report. The hub then reports the port again, and
+             * the next call for the port waits for a stable connection: a
+             * clear here could remove the report of a device that comes
+             * back just before it. */
+            status = XUH_Hub_ClearPortChanges(hub, port, change & ~(unsigned)XUH_HUB_CHANGE_CONNECTION);
             return status == XUH_OK ? XUH_ERR_DISCONNECTED : status;
         }
         if ((change & XUH_HUB_CHANGE_RESET) && !(*portStatus & XUH_HUB_PORT_RESET))
@@ -182,9 +187,17 @@ XUH_Status XUH_Hub_EnumeratePort(XUH_Hub *hub, unsigned port, XUH_Host *child, X
     }
     status = XUH_Hub_GetPortStatus(hub, port, &portStatus, &change);
     if (status != XUH_OK) return status;
-    if (!(portStatus & XUH_HUB_PORT_CONNECTION)) {
+    if (!(portStatus & XUH_HUB_PORT_CONNECTION))
+    {
+        /* No device. Clear the reports and read the status again: a device
+         * that connected between the read and the clear has no report now,
+         * and no later call would find that it is new. */
         status = XUH_Hub_ClearPortChanges(hub, port, change);
-        return status == XUH_OK ? XUH_ERR_DISCONNECTED : status;
+        if (status != XUH_OK) return status;
+        status = XUH_Hub_GetPortStatus(hub, port, &portStatus, &change);
+        if (status != XUH_OK) return status;
+        if (!(portStatus & XUH_HUB_PORT_CONNECTION)) return XUH_ERR_DISCONNECTED;
+        change |= XUH_HUB_CHANGE_CONNECTION;
     }
     if (change & XUH_HUB_CHANGE_CONNECTION) {
         /* A new connection: give it time to become stable before the reset.
@@ -208,6 +221,19 @@ XUH_Status XUH_Hub_EnumeratePort(XUH_Hub *hub, unsigned port, XUH_Host *child, X
      * each time, when the enumeration itself fails. */
     for (unsigned attempt = 1;; attempt++) {
         int tried = 0;
+        if (attempt > 1)
+        {
+            /* The device can have left and come back during the try that
+             * failed. Its connection is then not stable: no reset. The
+             * report stays, so that the next call waits. */
+            status = XUH_Hub_GetPortStatus(hub, port, &portStatus, &change);
+            if (status == XUH_OK && (!(portStatus & XUH_HUB_PORT_CONNECTION) ||
+                                     (change & XUH_HUB_CHANGE_CONNECTION)))
+            {
+                status = XUH_ERR_DISCONNECTED;
+            }
+            if (status != XUH_OK) break;
+        }
         status = reset_port(hub, port, &portStatus);
         if (status == XUH_OK) {
             unsigned high = (portStatus & XUH_HUB_PORT_HIGH_SPEED) != 0;
