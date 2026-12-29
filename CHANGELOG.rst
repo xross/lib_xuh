@@ -67,6 +67,7 @@ UNRELEASED
   * CHANGED:   Separated round-robin host scheduling and client notification
     from USB packet handling in the common I/O loop
   * CHANGED:   XUH_Manager() uses fast mode during each transaction
+  * CHANGED:   XUH_Msc_Open() gives its channel slots back if it fails
   * FIXED:     A high-speed IN packet whose length is 2 more than a multiple of
     4 could be returned 4 bytes too long
   * FIXED:     A K shorter than 2.5 us during the bus reset was taken as a

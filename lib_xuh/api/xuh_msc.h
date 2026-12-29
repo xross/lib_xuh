@@ -48,7 +48,8 @@ typedef struct {
  * endpoints and read the capacity of logical unit 0.
  * Returns XUH_ERR_UNSUPPORTED, without using the bus, if the device has no
  * SCSI Bulk-Only interface with a bulk endpoint in each direction; so this is
- * also the test for whether a device is mass storage. */
+ * also the test for whether a device is mass storage. An open that fails
+ * keeps no channel slot. */
 XUH_Status XUH_Msc_Open(XUH_Msc *msc, XUH_Host *host, const XUH_Device *device);
 
 /* Read `count` consecutive blocks starting at block `lba`.

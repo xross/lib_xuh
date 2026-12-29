@@ -220,7 +220,10 @@ XUH_Status XUH_Msc_Open(XUH_Msc *msc, XUH_Host *host, const XUH_Device *device)
     status = XUH_Host_ClaimEndpoint(host, out->address, &msc->bulkOut);
     if (status != XUH_OK) return status;
     status = XUH_Host_ClaimEndpoint(host, in->address, &msc->bulkIn);
-    if (status != XUH_OK) return status;
+    if (status != XUH_OK) {
+        XUH_Host_ReleaseEndpoint(host, msc->bulkOut);
+        return status;
+    }
 
     XUH_Host_ReportActivity(host, XUH_ACTIVITY_MSC_OPEN);
     /* A device with one logical unit need not support this request. */
@@ -228,6 +231,11 @@ XUH_Status XUH_Msc_Open(XUH_Msc *msc, XUH_Host *host, const XUH_Device *device)
                            interface->number, &maxLun, 1, NULL) == XUH_OK)
         msc->maxLun = maxLun;
     status = initialise_media(msc);
+    if (status != XUH_OK) {
+        /* The slots are then free for the next device on the bus */
+        XUH_Host_ReleaseEndpoint(host, msc->bulkOut);
+        XUH_Host_ReleaseEndpoint(host, msc->bulkIn);
+    }
     if (status == XUH_OK) xuh_msc_open_device = msc;
     XUH_Host_ReportActivity(host, status == XUH_OK ? XUH_ACTIVITY_IDLE : XUH_ACTIVITY_ERROR);
     return status;
