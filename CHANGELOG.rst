@@ -4,58 +4,58 @@ lib_xuh change log
 UNRELEASED
 ----------
 
+  * ADDED:     Check of the CRC16 and data toggle of received packets
+  * ADDED:     Full-speed devices on XCORE.AI: a device that does not answer
+    the reset with a high-speed chirp is run at full speed
+  * ADDED:     Multiple transactions per high-speed microframe. A slot that
+    needs a retry waits until the next microframe without blocking other slots
+  * ADDED:     Simulator tests of full-speed transfers, of every answer a device
+    can give, of every channel slot getting its turn, and of high-speed timing
+    with other logical cores busy
+  * ADDED:     Transfer error codes (XUH_XFER_ERR_TIMEOUT, XUH_XFER_ERR_STALL,
+    XUH_XFER_ERR_PROTOCOL), mapped to XUH_Status by XUH_Host_TransferStatus().
+    A device that does not answer no longer blocks the transfer, and a STALL no
+    longer traps
   * ADDED:     XUH_BindSlot(): a device address for each channel slot, and
     control slots other than slot 0, so that slots can serve different devices
     on one bus. XUH_SetDeviceAddress() sets the address of the default device
+  * ADDED:     XUH_ConfigureIsoEndpoint() for single-transaction high-speed
+    isochronous IN and OUT, with descriptor-based service intervals
+  * ADDED:     XUH_GetDeviceSpeed(), and the speed in XUH_Device
   * ADDED:     XUH_GetNextTick() and XUH_SubmitIsoAt() for high-speed ISO
     packets at specified microframes and offsets from SOF. The latest
     offset depends on the payload size
+  * ADDED:     XUH_Host_ControlOut(): control transfers with an OUT data stage
   * ADDED:     XUH_SubmitIn(), XUH_SubmitOut(), XUH_SubmitSetup() and
     XUH_PollTransfer() for one outstanding packet per slot. XUH_GetTransferTick()
     reports the tick of the final transaction
   * CHANGED:   Blocking and non-blocking calls share the same packet submission
     and result handling. Blocking calls still suspend the client core
-  * FIXED:     The ACK for a control IN packet with the other data PID could
-    exceed 400 ns at 85.7 MIPS
-  * ADDED:     XUH_ConfigureIsoEndpoint() for single-transaction high-speed
-    isochronous IN and OUT, with descriptor-based service intervals
-  * FIXED:     A three-byte high-speed OUT packet could end before its CRC
-    when six other logical cores were busy
-  * ADDED:     Multiple transactions per high-speed microframe. A slot that
-    needs a retry waits until the next microframe without blocking other slots
-  * CHANGED:   Separated round-robin host scheduling and client notification
-    from USB packet handling in the common I/O loop
-  * ADDED:     Full-speed devices on XCORE.AI: a device that does not answer
-    the reset with a high-speed chirp is run at full speed
-  * ADDED:     XUH_GetDeviceSpeed(), and the speed in XUH_Device
-  * ADDED:     Transfer error codes (XUH_XFER_ERR_TIMEOUT, XUH_XFER_ERR_STALL,
-    XUH_XFER_ERR_PROTOCOL), mapped to XUH_Status by XUH_Host_TransferStatus().
-    A device that does not answer no longer blocks the transfer, and a STALL no
-    longer traps
-  * ADDED:     XUH_Host_ControlOut(): control transfers with an OUT data stage
-  * ADDED:     Check of the CRC16 and data toggle of received packets
-  * ADDED:     Simulator tests of full-speed transfers, of every answer a device
-    can give, of every channel slot getting its turn, and of high-speed timing
-    with other logical cores busy
   * CHANGED:   Channel slots are served round robin, and OUT slot 3 is served
-  * CHANGED:   Only start-of-frame packets are sent for 20 ms after the reset
-  * CHANGED:   XUH_Manager() uses fast mode during each transaction
   * CHANGED:   On XCORE.AI, the reset waits up to 7 ms for a high-speed chirp
     instead of indefinitely
-  * FIXED:     A K shorter than 2.5 us during the bus reset was taken as a
-    high-speed chirp, after which the device answered nothing
-  * FIXED:     High-speed start-of-frame packets drifted, by 200 ns in each
-    microframe in simulation
+  * CHANGED:   Only start-of-frame packets are sent for 20 ms after the reset
+  * CHANGED:   Separated round-robin host scheduling and client notification
+    from USB packet handling in the common I/O loop
+  * CHANGED:   XUH_Manager() uses fast mode during each transaction
   * FIXED:     A high-speed IN packet whose length is 2 more than a multiple of
     4 could be returned 4 bytes too long
+  * FIXED:     A K shorter than 2.5 us during the bus reset was taken as a
+    high-speed chirp, after which the device answered nothing
+  * FIXED:     A three-byte high-speed OUT packet could end before its CRC
+    when six other logical cores were busy
   * FIXED:     High-speed OUT packets could be cut short with six or more
     logical cores running at 600 MHz
+  * FIXED:     High-speed start-of-frame packets drifted, by 200 ns in each
+    microframe in simulation
+  * FIXED:     The ACK for a control IN packet with the other data PID could
+    exceed 400 ns at 85.7 MIPS
   * FIXED:     The high-speed transport cleared the ready flag of IN slot 0
     after any IN transfer, so the slot actually served was polled again
-  * FIXED:     The high-speed transport faulted sending an OUT packet of 4
-    bytes or more whose length is 1 or 2 more than a multiple of 4
   * FIXED:     The high-speed transport faulted after sending a 1-byte OUT
     packet
+  * FIXED:     The high-speed transport faulted sending an OUT packet of 4
+    bytes or more whose length is 1 or 2 more than a multiple of 4
 
 0.1.0
 -----

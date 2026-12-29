@@ -25,6 +25,11 @@ documentation where appropriate; do not duplicate shared xskills instructions.
   structure in `xuh_ep_info.h` (documented in `XUH_Manager_IoLoop.S`).
   Append fields; never insert or reorder them.
 - Tests: see `tests/README.rst`.
+- `CHANGELOG.rst`: the items of each section are in alphabetical order of
+  their first word (`ADDED`, `CHANGED`, `FIXED`, ...) and then of their
+  text. Put a new item at its place in that order, not at the top: two
+  branches that each add an item then do not change the same lines.
+- Say "thread", not "logical core", in comments and documents.
 - The XS3 `crc32`/`crc8` instructions shift data in behind the CRC. USB CRC16
   starts from `0xf335` and ends with 32 zero bits; a good received packet then
   leaves `0xb001` (see `XUH_Manager_IoLoop.S`).
