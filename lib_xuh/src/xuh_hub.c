@@ -191,8 +191,11 @@ XUH_Status XUH_Hub_EnumeratePort(XUH_Hub *hub, unsigned port, XUH_Host *child, X
          * If it changes again in that time, leave the report, so that the
          * hub reports the port again. */
         status = XUH_Hub_ClearPortChanges(hub, port, change);
-        if (status != XUH_OK) return status;
+        /* Wait also when a clear failed. The connection report can be
+         * cleared already: the next call then has no report, and must not
+         * reset the port before the connection had its time. */
         wait_ticks(XUH_HUB_CONNECT_TICKS);
+        if (status != XUH_OK) return status;
         status = XUH_Hub_GetPortStatus(hub, port, &portStatus, &change);
         if (status != XUH_OK) return status;
         if (!(portStatus & XUH_HUB_PORT_CONNECTION) || (change & XUH_HUB_CHANGE_CONNECTION))
