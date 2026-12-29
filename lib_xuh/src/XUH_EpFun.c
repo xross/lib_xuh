@@ -186,7 +186,10 @@ int XUH_CancelTransfer(XUH_Ep ep)
     XUH_ep_info *info = (XUH_ep_info *)ep;
     if (!info || info->state == XUH_SLOT_IDLE) return XUH_XFER_ERR_INVALID;
     /* The scheduler reads this when it next comes to the slot. It posts the
-     * result as for any transfer, so there is nothing more to do here. */
+     * result as for any transfer, so there is nothing more to do here. The
+     * check above and this write are not one step: if another task collects
+     * the result and submits a new transfer between them, the request is for
+     * that new transfer. The header tells the tasks how to prevent that. */
     info->cancel = 1;
     __asm__ volatile("" ::: "memory");
     return 0;

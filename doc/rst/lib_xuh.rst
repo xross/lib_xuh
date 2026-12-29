@@ -227,7 +227,11 @@ for each outstanding packet.
   one tick at high speed. With ``XUH_XFER_ERR_CANCELLED`` no data was
   transferred and the data toggle is unchanged. The request also ends a
   transfer started with ``XUH_InTransfer_Start()``, and a blocking call that
-  another task made on the slot.
+  another task made on the slot. The request is for the slot, not for one
+  transfer: when a second task makes the call, the task that owns the slot
+  must not submit a new transfer on it until the call has returned and it has
+  collected the result. If it does, the new transfer can be the one that
+  ends.
 
 For example, call this function once per pass through the client loop for
 one configured ISO IN slot. The application supplies ``handle_packet()``
