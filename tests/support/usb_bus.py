@@ -12,7 +12,7 @@ The bus runs until a device gets the vendor request REQUEST_DONE.
 Hub is a device with downstream ports. A device on a port comes onto the bus,
 at address 0, when the host has reset the port.
 """
-from .usb_fs_device import DATA1, NAK, OUT, SETUP, STALL
+from .usb_fs_device import DATA1, FS_PER_NS, NAK, OUT, SETUP, STALL
 from .usb_hs_device import HighSpeedDevice
 from .usb_packets import ACK, DATA0, IN, SOF, crc5, data_packet, token
 
@@ -117,7 +117,13 @@ class Hub(Device):
     port, and `spares` a Device for a port number, which REQUEST_PLUG puts on
     that port. `bounces` has, for each port, the number of times that the
     connection of a new device changes again just after its report is
-    cleared. `deaf` has, for a port number, the number of port resets after
+    cleared. `late` has the numbers of the ports whose device connects only
+    a moment before the host first reads the status of its port: as a device
+    that connects at the end of the time that the host gives the devices to
+    connect. With `stable_ns`, the model fails the test for a port reset less
+    than that time after the last change of the connection of the port.
+    `short_reports` is the number of status change reports to send with no
+    data first. `deaf` has, for a port number, the number of port resets after
     which the device gives no answer (-1: all). Endpoint 1 is the status
     change endpoint. The first read of the
     port status after a port reset shows the reset in progress, and the
@@ -125,9 +131,15 @@ class Hub(Device):
     the model has no split transactions."""
 
     def __init__(self, name, descriptor, configuration, ports, power_good=1, leaves_in_reset=(),
-                 spares=None, deaf=None):
+                 spares=None, deaf=None, late=()):
         super().__init__(name, descriptor, configuration, address=0)
         self.ports = list(ports)
+        self.late = set(late)
+        self.stable_ns = 0
+        self.connected_at = [0] * len(ports)    # Time of the last change of the connection
+        self.reset_after_ns = {}                # Port number: time from that to its first reset
+        self.short_reports = 0
+        self.time = lambda: 0                   # The bus gives the simulated time, in fs
         self.deaf_resets = dict(deaf or {})     # Port number: resets after which its device is deaf
         self.spares = dict(spares or {})
         self.bounces = [0] * len(ports)
@@ -142,7 +154,16 @@ class Hub(Device):
         if endpoint != 1:
             return super().in_data(endpoint)
         bits = sum(2 << port for port, change in enumerate(self.change) if change)
+        if bits and self.short_reports:
+            self.short_reports -= 1
+            return b""
         return bytes((bits,)) if bits else None
+
+    def connect(self, port):
+        """The connection of `port` (from 0) changes to connected now"""
+        self.status[port] |= STATUS_CONNECTION
+        self.change[port] |= CHANGE_CONNECTION
+        self.connected_at[port] = self.time()
 
     def control(self, request_type, request, value, index, length, data):
         if request_type == HUB_IN and request == GET_DESCRIPTOR and value >> 8 == DESC_HUB:
@@ -150,8 +171,7 @@ class Hub(Device):
         if request_type == VENDOR_OUT and request == REQUEST_PLUG:
             port = value - 1
             self.ports[port] = self.spares.pop(value)
-            self.status[port] |= STATUS_CONNECTION
-            self.change[port] |= CHANGE_CONNECTION
+            self.connect(port)
             return b""
         if request_type == VENDOR_OUT and request == REQUEST_UNPLUG:
             port = value - 1
@@ -167,6 +187,9 @@ class Hub(Device):
         port = index - 1
         device = self.ports[port]
         if request_type == PORT_IN and request == GET_STATUS:
+            if index in self.late and self.status[port] & STATUS_POWER:
+                self.late.remove(index)
+                self.connect(port)
             if self.status[port] & STATUS_RESET:
                 self.reset_reads[port] += 1
                 if self.reset_reads[port] == 2:
@@ -180,13 +203,16 @@ class Hub(Device):
             return bytes((self.status[port] & 0xff, self.status[port] >> 8, self.change[port], 0))[:length]
         if request == SET_FEATURE and value == PORT_POWER:
             self.status[port] |= STATUS_POWER
-            if device:
-                self.status[port] |= STATUS_CONNECTION
-                self.change[port] |= CHANGE_CONNECTION
+            if device and index not in self.late:
+                self.connect(port)
         elif request == SET_FEATURE and value == PORT_RESET:
             assert self.status[port] & STATUS_CONNECTION, f"Reset of port {index} with no device"
             assert not self.bounces[port] and not self.change[port] & CHANGE_CONNECTION, \
                 f"Reset of port {index} before its connection is stable"
+            stable = (self.time() - self.connected_at[port]) / FS_PER_NS
+            self.reset_after_ns.setdefault(index, stable)
+            assert stable >= self.stable_ns, \
+                f"Reset of port {index} {stable / 1000:.0f} us after its connection changed"
             self.status[port] = (self.status[port] & ~STATUS_ENABLE) | STATUS_RESET
             self.reset_reads[port] = 0
             if index in self.leaves_in_reset:
@@ -201,7 +227,7 @@ class Hub(Device):
             self.change[port] &= ~(1 << (value - C_PORT_CONNECTION))
             if value == C_PORT_CONNECTION and self.bounces[port]:
                 self.bounces[port] -= 1
-                self.change[port] |= CHANGE_CONNECTION
+                self.connect(port)
         else:
             return None
         self.features.append(("set" if request == SET_FEATURE else "clear", value, index))
@@ -214,6 +240,8 @@ class Bus(HighSpeedDevice):
     def __init__(self, clock, devices):
         super().__init__(clock, address=None, script=[])
         self.devices = devices
+        for device in devices:
+            device.time = lambda: self.xsi.get_time()
         self.transfer = None    # The control transfer in progress
         self.done = False
 

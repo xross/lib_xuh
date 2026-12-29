@@ -58,6 +58,13 @@ that the driver resets the port only when it is stable. One device gives no
 answer after its first port reset, and one at each try: the test checks that
 the driver resets the port again, three times at most.
 
+In the same test, the device on port 1 connects only a moment before the
+driver clears the connection reports at the open. The peer fails the test if a
+port is reset less than ``XUH_HUB_CONNECT_TICKS`` (1 ms in this build) after
+its connection changed. The first status change report of the peer has no
+data: the test checks that the driver gives an error for it, and gets the
+change with the next report.
+
 ``test_hs_bulk_out`` sends high-speed OUT packets of 0 to 10, 13 and 18 bytes
 to a peer that checks each token, data PID, payload and CRC16, and ACKs it.
 

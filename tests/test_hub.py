@@ -1,3 +1,5 @@
+import sys
+
 import Pyxsim
 from Pyxsim.testers import ComparisonTester
 
@@ -29,13 +31,21 @@ class HubBus(Bus):
                        [self.on_1, None, self.on_3, self.on_4, self.on_5, self.on_6],
                        leaves_in_reset=(5,), spares={2: self.spare},
                        # The device on port 4 gives no answer after its first reset
-                       deaf={4: 1, 6: -1})
+                       deaf={4: 1, 6: -1},
+                       # The device on port 1 connects at the end of the time
+                       # that the driver gives the devices to connect
+                       late=(1,))
         self.hub.bounces[1] = 1
+        self.hub.stable_ns = 1_000_000  # XUH_HUB_CONNECT_TICKS of the test: 1 ms
+        self.hub.short_reports = 1      # The first status change report has no data
         super().__init__(clock, [self.hub, self.on_1, self.on_3, self.on_4, self.on_5, self.on_6,
                                  self.spare])
 
     def run_script(self):
         super().run_script()
+        print(f"Port 1 reset {self.hub.reset_after_ns[1] / 1000:.0f} us after its device connected",
+              file=sys.stderr)
+        assert self.hub.short_reports == 0, "The hub sent no status change report with no data"
         addresses = [device.address for device in self.devices]
         assert addresses == [FIRST_ADDRESS, FIRST_ADDRESS + 1, None, None, None, None, FIRST_ADDRESS + 3], \
             f"Addresses {addresses}"

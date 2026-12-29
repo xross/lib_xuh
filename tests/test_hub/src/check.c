@@ -72,9 +72,13 @@ void check_hub(chanend c_out[2], chanend c_in[3])
     port_status("port 2 with power", 2, XUH_HUB_PORT_POWER, 0);
     expect("status of port 0", XUH_Hub_GetPortStatus(&hub, 0, &status, &change), XUH_ERR_PROTOCOL);
     expect("status of port 7", XUH_Hub_GetPortStatus(&hub, 7, &status, &change), XUH_ERR_PROTOCOL);
-    expect("no change after the open", XUH_Hub_WaitForChange(&hub, 2 * MS, &ports), XUH_ERR_TIMEOUT);
 
+    /* The device on port 1 connected only a moment before the driver cleared
+     * the connection reports. The peer fails the test if the port is reset
+     * before the connection has been stable for XUH_HUB_CONNECT_TICKS, so
+     * this is the first call after the open. */
     expect("port 1", XUH_Hub_EnumeratePort(&hub, 1, &child[0], &device[0]), XUH_OK);
+    expect("no change after the open", XUH_Hub_WaitForChange(&hub, 2 * MS, &ports), XUH_ERR_TIMEOUT);
     expect("address of the device on port 1", device[0].address, XUH_DEVICE_ADDRESS + 1);
     expect("device on port 1", device[0].vendorId, 0x2222);
     port_status("port 1 with its device", 1,
@@ -113,6 +117,8 @@ void check_hub(chanend c_out[2], chanend c_in[3])
     /* The peer takes the device off port 4. The hub reports the port until
      * the change is cleared. */
     expect("unplug", XUH_Host_ControlNoData(&host, VENDOR_OUT, REQUEST_UNPLUG, 4, 0), XUH_OK);
+    /* The first report of the peer has no data: not a report of no change */
+    expect("report with no data", XUH_Hub_WaitForChange(&hub, 20 * MS, &ports), XUH_ERR_PROTOCOL);
     expect("change after the removal", XUH_Hub_WaitForChange(&hub, 20 * MS, &ports), XUH_OK);
     expect("port with the removal", (int)ports, 0x10);
     port_status("port 4 with no device", 4, XUH_HUB_PORT_POWER, XUH_HUB_CHANGE_CONNECTION);
