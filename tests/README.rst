@@ -190,7 +190,10 @@ slots no turn for one, three and four microframes after a start-split, as
 when other slots fill the bus: it changes the time that the scheduler keeps
 free in each tick. The peer checks that the complete-splits are still two to
 four microframes after the start-split, and the test checks that the transfer
-ends with ``XUH_XFER_ERR_MISSED`` when there was no turn in all of them.
+ends with ``XUH_XFER_ERR_MISSED`` when there was no turn in all of them. For
+data with a bad CRC from the hub, in a packet in one part and in the first of
+two parts, the test checks that the transfer ends with ``XUH_XFER_ERR_CRC``,
+and the peer checks that no complete-split comes after it.
 
 ``test_slots`` runs at both speeds. The peer refuses every packet of a transfer
 on one slot, and checks that transfers on the last OUT and IN slots still get

@@ -26,6 +26,7 @@
 /* REQUEST_MODEL values of this test: see control_complete() in the peer */
 #define MODEL_INTERVAL_4 4
 #define MODEL_STALL 0x100
+#define MODEL_START_AGAIN 0x300
 
 #define MS 100000u /* Reference clock ticks */
 
@@ -186,6 +187,25 @@ void check_split_interrupt(chanend c_out[2], chanend c_in[3])
     expect("no data yet", XUH_PollTransfer(interrupt), XUH_XFER_PENDING);
     queue(control_out, control_in, 0x60, 7);
     check_data("interrupt IN after frames with no data", collect(interrupt), 7, 0x60);
+
+    /* Data with a bad CRC from the hub: a packet in one part, and the first
+     * part of a packet in two parts. The hub does not keep the data of an
+     * interrupt endpoint, so the packet is lost: an error, and no
+     * complete-split after it. The device has its handshake, so the slot is
+     * bound again, and the peer starts with DATA0 as after
+     * ClearFeature(ENDPOINT_HALT). */
+    for (unsigned parts = 1; parts <= 2; parts++)
+    {
+        queue(control_out, control_in, 0x20, parts == 1 ? 6 : 8); /* 5 + 3 bytes */
+        expect(parts == 1 ? "interrupt IN with a bad CRC" : "interrupt IN with a bad CRC in its first part",
+               XUH_InTransfer(interrupt, data), XUH_XFER_ERR_CRC);
+        request(default_out, default_in, "start again for the peer", REQUEST_MODEL, MODEL_START_AGAIN);
+        expect("bind after a bad CRC", XUH_BindSlot(interrupt, FULL_SPEED_DEVICE, 0x81), 0);
+        expect("split after a bad CRC", XUH_ConfigureSplit(interrupt, HUB, HUB_PORT), 0);
+        expect("interval after a bad CRC", XUH_ConfigureInterruptEndpoint(interrupt, 1), 0);
+    }
+    queue(control_out, control_in, 0x38, 5);
+    check_data("interrupt IN after the bad CRCs", XUH_InTransfer(interrupt, data), 5, 0x38);
 
     /* No turn in ticks 1 to 4, which are all the ticks for the
      * complete-splits. The hub does not keep the result after them, so the

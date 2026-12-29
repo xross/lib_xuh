@@ -9,7 +9,7 @@ from support.usb_clock import UsbClock
 from support.usb_packets import DATA0
 
 HUB, FULL_SPEED_DEVICE, HIGH_SPEED_DEVICE = 3, 9, 5     # Addresses, as in the test's check.c
-MODEL_INTERVAL_4, MODEL_STALL = 4, 0x100                # REQUEST_MODEL values, as in check.c
+MODEL_INTERVAL_4, MODEL_STALL, MODEL_START_AGAIN = 4, 0x100, 0x300      # REQUEST_MODEL values, as in check.c
 
 
 def pattern(length, seed):
@@ -46,7 +46,11 @@ class InterruptBus(Bus):
         # Then come the packets that the host queues: the first is for a
         # host that makes its first complete-split as soon as it can, and
         # gets the data only with the third.
-        self.hub.periodic = [None, 5, 8, "late", "missed", None, 5, 5, 2, 6, "last"]
+        # Two packets that the hub gives with no change, and two for which
+        # the host gets data with a bad CRC: one packet in one part, and one
+        # first part of 5 bytes.
+        self.hub.periodic = [None, 5, 8, "late", "missed", None, 5, 5, 2, 6, "last", None, None, "corrupt", -5]
+        self.left = []      # Answers that the hub had at each MODEL_START_AGAIN
         self.starts_before = 0
         super().__init__(clock, [self.hub, self.full, self.high])
 
@@ -66,12 +70,21 @@ class InterruptBus(Bus):
             self.starts_before = self.hub.periodic_starts
         elif request[2] == MODEL_STALL:
             self.full.stalled.add(0x81)
+        elif request[2] == MODEL_START_AGAIN:
+            # After a lost packet: the host binds the slot again, and the
+            # device starts with DATA0 too. A hub does not keep a result.
+            self.left.append([len(answers) for answers, started, last in self.hub.results.values()])
+            self.hub.results.clear()
+            self.full.toggles[0x81] = DATA0
 
     def run_script(self):
         super().run_script()
         hub = self.hub
         assert not self.full.to_send[1], "Interrupt data that the host did not take"
         assert hub.periodic == [], f"What the hub did not do: {hub.periodic}"
+        # No complete-split after data with a bad CRC: the rest of the packet
+        # in two parts stayed in the hub
+        assert self.left == [[], [1]], f"Answers that the hub had after the bad CRCs: {self.left}"
         assert hub.results == {}, f"Results that the host did not collect: {list(hub.results)}"
         slow = hub.periodic_starts - self.starts_before
         print(f"Interrupt start-splits: {self.starts_before} with an interval of 1 frame, {slow} with 4",

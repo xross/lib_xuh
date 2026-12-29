@@ -167,9 +167,10 @@ class Hub(Device):
     does for the next start-splits, in order: "missed" (it does not see the
     start-split, and answers NYET to its three complete-splits) or, for a
     start-split that gets data from the device, "late" (NYET to the first
-    complete-split), "last" (NYET to the first two), a number of bytes (it
-    gives those with the PID MDATA first, and the rest with the next
-    complete-split) or None (it gives the data with the first complete-split,
+    complete-split), "last" (NYET to the first two), "corrupt" (the data has
+    a bad CRC), a number of bytes (it gives those with the PID MDATA first,
+    and the rest with the next complete-split; a negative number is the same
+    with a bad CRC in the first part) or None (it gives the data with the first complete-split,
     as when the list is empty)."""
 
     def __init__(self, name, descriptor, configuration, ports, power_good=1, leaves_in_reset=(),
@@ -499,8 +500,12 @@ class Bus(HighSpeedDevice):
                         answers = [NYET, result]
                     elif what == "last":
                         answers = [NYET, NYET, result]
+                    elif what == "corrupt":
+                        answers = [result + (True,)]
                     elif what:
-                        answers = [(MDATA, result[1][:what]), (result[0], result[1][what:])]
+                        first = abs(what)
+                        answers = [(MDATA, result[1][:first]) + ((True,) if what < 0 else ()),
+                                   (result[0], result[1][first:])]
             hub.results[key] = [answers, microframe, microframe]
             return                              # No handshake
         assert key in hub.results, f"Complete-split to {device.name} with no start-split"
@@ -510,7 +515,9 @@ class Bus(HighSpeedDevice):
         hub.results[key][2] = microframe
         answer = answers.pop(0)
         if isinstance(answer, tuple):
-            self.send(data_packet(*answer))     # The host sends no handshake
+            packet = data_packet(*answer[:2])   # The host sends no handshake
+            # The hub does not keep the data: there is no second try
+            self.send(packet[:-1] + bytes((packet[-1] ^ 0xff,)) if len(answer) == 3 else packet)
         else:
             hub.nyets += answer == NYET
             self.handshake(answer)
