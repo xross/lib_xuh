@@ -31,6 +31,10 @@ typedef struct {
 
 static Storage storage[MAX_DEVICES];
 static unsigned storageCount;
+/* Mass storage devices that were opened. Each keeps a channel slot in each
+ * direction, also one that is too small to read, and the example has slots
+ * for MAX_DEVICES: see xuh_conf.h. */
+static unsigned openCount;
 
 /* Read the start of a device, and make a checksum of the data: FNV-1a, of
  * words and not bytes, so that it changes with the order of the data. The
@@ -127,8 +131,10 @@ static void enumerate_ports(XUH_Hub *hub)
     unsigned current = hub->busCurrent;
 
     for (unsigned port = 1; port <= hub->portCount; port++) {
-        if (storageCount == MAX_DEVICES) {
-            printf("Port %u: not used, the example has %u devices\n", port, storageCount);
+        if (openCount == MAX_DEVICES)
+        {
+            printf("Port %u: not used, the example has channel slots for %u devices\n", port,
+                   openCount);
             continue;
         }
         Storage *s = &storage[storageCount];
@@ -144,8 +150,13 @@ static void enumerate_ports(XUH_Hub *hub)
             printf("Port %u: %04x:%04x, address %u, up to %u mA", port, s->device.vendorId,
                    s->device.productId, s->device.address, s->device.maxPower * 2u);
             status = XUH_Msc_Open(&s->msc, &s->host, &s->device);
+            if (status == XUH_OK)
+            {
+                openCount++;
+            }
             if (status == XUH_OK && s->msc.blockCount < READ_BLOCKS) {
-                /* Its slots stay claimed: the example has one device less */
+                /* Its slots stay claimed, so it is one of the MAX_DEVICES.
+                 * Its entry in storage[] is used for the next device. */
                 printf(", mass storage with only %u blocks: not read\n", (unsigned)s->msc.blockCount);
             } else if (status == XUH_OK) {
                 printf(", mass storage: %u blocks of %u bytes\n", (unsigned)s->msc.blockCount,
