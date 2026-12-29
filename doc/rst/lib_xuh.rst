@@ -599,8 +599,9 @@ Examples
 
 The examples are for XK-EVK-XU316 with VBUS hardwired. ``app_xuh_msc`` and
 ``app_xuh_msc_bench`` expect a high-speed USB mass storage device with a FAT
-volume, and ``app_xuh_hub_msc`` expects a high-speed hub with such devices
-behind it. They use the XU316-only transport; the library's XS2 transport
+volume. ``app_xuh_hub_msc`` expects a high-speed hub with high-speed USB mass
+storage devices behind it. It reads blocks and not files, so those devices
+need no FAT volume. They use the XU316-only transport; the library's XS2 transport
 support is separate.
 
 app_xuh_msc
