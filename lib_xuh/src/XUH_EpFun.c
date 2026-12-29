@@ -1,3 +1,4 @@
+#include <string.h>
 #include <xcore/chanend.h>
 #include <xcore/hwtimer.h>
 #include <xcore/select.h>
@@ -47,7 +48,7 @@ static int bind(XUH_ep_info *info, unsigned device, unsigned address, unsigned c
     info->data_pid = DATA0;
     info->iso_period = 0;
     info->poll_period = 0;
-    info->split_start = info->split_complete = info->split_state = 0;
+    info->split_start = info->split_complete = info->split_state = info->split_partial = 0;
     return 0;
 }
 
@@ -94,10 +95,19 @@ int XUH_ConfigureInterruptEndpoint(XUH_Ep ep, unsigned interval)
     unsigned speed = XUH_GetDeviceSpeed();
     unsigned ticks;
 
-    if (!ep || info->state != XUH_SLOT_IDLE || !info->ep_addr || info->iso_period || !interval ||
-        info->split_start)
+    if (!ep || info->state != XUH_SLOT_IDLE || !info->ep_addr || info->iso_period || !interval)
         return -1;
-    if (speed == XUH_SPEED_HIGH) {
+    if (info->split_start) {
+        /* A full-speed endpoint behind a high-speed hub: bInterval is in
+         * frames, and the split transactions become those of an interrupt
+         * endpoint. Only IN has them. */
+        if (!info->is_in || interval > 255) return -1;
+        unsigned hub = (info->split_start >> 8) & 0x7fu, hubPort = (info->split_start >> 16) & 0x7fu;
+        info->split_start = split_token(hub, 0, hubPort, 3);
+        info->split_complete = split_token(hub, 1, hubPort, 3);
+        ticks = 8;
+        while (ticks * 2 <= interval * 8) ticks *= 2;
+    } else if (speed == XUH_SPEED_HIGH) {
         /* bInterval is an exponent: 2^(bInterval - 1) microframes */
         if (interval > 16) return -1;
         ticks = 1u << (interval - 1);
@@ -152,7 +162,7 @@ static int submit(XUH_ep_info *info, unsigned char buffer[], unsigned length,
         info->tail_length_bytes = (length & 3u) << 5;
     }
     info->cancel = 0; /* A request for the transfer before does not end this one */
-    info->split_state = 0;
+    info->split_state = info->split_partial = 0;
     info->state = state;
     __asm__ volatile("" ::: "memory");
     *(volatile unsigned *)info->chan_array_ptr = (unsigned)info;
@@ -164,6 +174,13 @@ static int collect(XUH_ep_info *info)
     __asm__ volatile("" ::: "memory");
     int result = info->result;
     if (!result && !info->is_in && !info->iso_period) info->data_pid ^= DATA_PID_TOGGLE;
+    /* Data that the hub gave in two parts: the second part is at the next
+     * word boundary after the first. Close the gap. */
+    unsigned first = info->split_partial;
+    if (result > 0 && (first & 3u)) {
+        unsigned char *buffer = (unsigned char *)info->buffer_addr;
+        memmove(buffer + first, buffer + ((first + 3u) & ~3u), (unsigned)result - first);
+    }
     info->state = XUH_SLOT_IDLE;
     return result;
 }

@@ -147,10 +147,13 @@ the first device. A full-speed device behind a high-speed hub needs
 `Split transactions`_: enumerate it with ``XUH_Host_EnumerateSplitChild()``,
 which also takes the address of the hub and the number of the hub port. The
 control transfers of that device, and the transfers on each slot that
-``XUH_Host_ClaimEndpoint()`` gives for it, are then split transactions of the
-control and bulk types. Do not claim an interrupt or ISO endpoint of such a
-device: those need other split transactions, which are not supported. A
-low-speed device is not supported.
+``XUH_Host_ClaimEndpoint()`` gives for it, are then split transactions.
+
+For an interrupt IN endpoint of such a device, call
+``XUH_ConfigureInterruptEndpoint()`` on the slot after the claim, with the
+``bInterval`` of the endpoint. That call is necessary: it gives the slot the
+split transactions of an interrupt endpoint. Interrupt OUT and ISO endpoints
+of such a device are not supported, and a low-speed device is not supported.
 
 Hub driver
 ==========
@@ -201,8 +204,8 @@ is cleared: ``XUH_Hub_EnumeratePort()`` clears the changes of its port, and
 
 Limits of the driver:
 
-* A full-speed device behind a high-speed hub can use its control and bulk
-  endpoints only. A low-speed device is not supported.
+* A full-speed device behind a high-speed hub can use its control, bulk and
+  interrupt IN endpoints. A low-speed device is not supported.
 * A hub behind a hub is not supported.
 * The removal of a device is reported, but its host context, its address and
   its channel slots are not released.
@@ -521,9 +524,29 @@ The calls for transfers and their results do not change. The differences are:
 * A hub that does not answer gives ``XUH_XFER_ERR_TIMEOUT``. The host does
   not try a complete-split again after a timeout.
 
-Split transactions are for control and bulk endpoints of full-speed devices.
-Interrupt and ISO endpoints, and low-speed devices, are not supported. The
-host core uses this function for a device that
+An interrupt IN endpoint has other split transactions. Call
+``XUH_ConfigureInterruptEndpoint()`` after ``XUH_ConfigureSplit()``, with the
+``bInterval`` of the endpoint, which is in frames:
+
+.. code-block:: c
+
+    XUH_BindSlot(event_in, 9, 0x81);
+    XUH_ConfigureSplit(event_in, 3, 2);
+    XUH_ConfigureInterruptEndpoint(event_in, 1);    /* Each frame */
+
+* The host makes the start-split only in the first microframe of a frame
+  whose number is a multiple of the interval, also for a new transfer. The
+  hub gives no handshake to it.
+* The host makes up to three complete-splits, two to four microframes after
+  the start-split. When the device had no data, the host starts again at the
+  next interval.
+* The hub can give the data in two parts. The transfer then completes with
+  the whole packet. For this, the buffer must hold the maximum packet size of
+  the endpoint plus 8 bytes.
+
+Split transactions are for control, bulk and interrupt IN endpoints of
+full-speed devices. Interrupt OUT and ISO endpoints, and low-speed devices,
+are not supported. The host core uses these functions for a device that
 ``XUH_Host_EnumerateSplitChild()`` enumerates: see `Devices behind a hub`_.
 
 Mass storage

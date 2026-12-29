@@ -19,6 +19,9 @@ UNRELEASED
   * ADDED:     Simulator tests of full-speed transfers, of every answer a device
     can give, of every channel slot getting its turn, and of high-speed timing
     with other logical cores busy
+  * ADDED:     Split transactions for the interrupt IN endpoints of a
+    full-speed device behind a high-speed hub: XUH_ConfigureInterruptEndpoint()
+    on a slot with split transactions
   * ADDED:     Transfer error codes (XUH_XFER_ERR_TIMEOUT, XUH_XFER_ERR_STALL,
     XUH_XFER_ERR_PROTOCOL), mapped to XUH_Status by XUH_Host_TransferStatus().
     A device that does not answer no longer blocks the transfer, and a STALL no

@@ -81,8 +81,10 @@ typedef struct XUH_ep_info
     unsigned cancel;               // 18 Set by the client to make the scheduler end the transfer
     unsigned split_start;          // 19 Start-split token, or 0 for a slot with no split transactions
     unsigned split_complete;       // 20 Complete-split token
-    unsigned split_state;          // 21 1 after a start-split that the hub accepted. The scheduler
-                                   //    owns it while a transfer is active
+    unsigned split_state;          // 21 Not 0 from a start-split until its complete-split has a
+                                   //    result. The scheduler owns it while a transfer is active
+    unsigned split_partial;        // 22 Bytes that a complete-split gave with MDATA: the rest
+                                   //    comes with the next one
 } XUH_ep_info;
 #endif
 

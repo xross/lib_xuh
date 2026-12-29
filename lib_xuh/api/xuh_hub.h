@@ -15,8 +15,8 @@
  *     }
  *
  * A full-speed device behind a high-speed hub is reached with split
- * transactions (see XUH_Host_EnumerateSplitChild()): its control and bulk
- * endpoints can be used, but not its interrupt or ISO endpoints. A low-speed
+ * transactions (see XUH_Host_EnumerateSplitChild()): its control, bulk and
+ * interrupt IN endpoints can be used. A low-speed
  * device and a hub behind a hub are not supported. The removal of a
  * device is reported by XUH_Hub_WaitForChange(), but the host context and
  * the channel slots of the device are not released.

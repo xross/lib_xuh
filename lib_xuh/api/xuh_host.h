@@ -178,10 +178,11 @@ XUH_Status XUH_Host_EnumerateChild(XUH_Host *parent, XUH_Host *child, XUH_Device
  * hub. All transfers to the device are split transactions, which the hub at
  * `hubAddress` makes on its port `hubPort`: the control transfers, and the
  * transfers on each slot that XUH_Host_ClaimEndpoint() gives for the device.
- * These are split transactions of the control and bulk types: do not claim
- * an interrupt or ISO endpoint of the device. See XUH_ConfigureSplit() for
- * the other limits. `device->speed` is XUH_SPEED_FULL. Returns XUH_ERR_UNSUPPORTED also if the first device is
- * not high speed. */
+ * For an interrupt IN endpoint, call XUH_ConfigureInterruptEndpoint() on the
+ * slot after the claim, which is then necessary. Interrupt OUT and ISO
+ * endpoints of the device are not supported. See XUH_ConfigureSplit() for
+ * the other limits. `device->speed` is XUH_SPEED_FULL. Returns
+ * XUH_ERR_UNSUPPORTED also if the first device is not high speed. */
 XUH_Status XUH_Host_EnumerateSplitChild(XUH_Host *parent, XUH_Host *child, XUH_Device *device,
                                         unsigned hubAddress, unsigned hubPort);
 

@@ -65,7 +65,10 @@ int XUH_BindSlot(XUH_Ep ep, unsigned deviceAddress, unsigned endpointAddress);
  * a full-speed device behind a high-speed hub: the address of the hub and
  * the number of its port (`hubPort`, 1 to 127) that the device is on. Call after
  * XUH_BindSlot(), which gives the slot the address of the device: binding
- * the slot again removes the split. For control and bulk endpoints only.
+ * the slot again removes the split. For control and bulk endpoints, and for
+ * interrupt IN endpoints: for those, call XUH_ConfigureInterruptEndpoint()
+ * after this call, which is then necessary. The buffer of such an interrupt
+ * slot must hold the maximum packet size of the endpoint plus 8 bytes.
  * The host gives each packet to the hub, and gets the result from the hub
  * in a later microframe, so a packet takes two microframes or more. The
  * calls for transfers and their results do not change. A hub that does not
@@ -73,8 +76,8 @@ int XUH_BindSlot(XUH_Ep ep, unsigned deviceAddress, unsigned endpointAddress);
  * XUH_CancelTransfer() ends such a transfer only when the hub has no packet
  * of it in progress.
  * Returns 0, or -1 for an invalid or busy slot, a slot bound with
- * XUH_SetEndpointAddress(), an ISO or interrupt slot, an invalid hub address
- * or port, or a bus that is not high speed. */
+ * XUH_SetEndpointAddress(), an ISO slot, a slot that has a service interval,
+ * an invalid hub address or port, or a bus that is not high speed. */
 int XUH_ConfigureSplit(XUH_Ep ep, unsigned hubAddress, unsigned hubPort);
 
 /* Set the service interval of an idle, bound interrupt slot after
@@ -87,9 +90,14 @@ int XUH_ConfigureSplit(XUH_Ep ep, unsigned hubAddress, unsigned hubPort);
  * not try less often than the interval. At high speed the interval is
  * 2^(bInterval - 1) microframes (bInterval 1 to 16). At full speed it is the
  * largest power of two frames that is not more than bInterval (1 to 255).
- * Binding the slot again removes the interval. Returns 0, or -1 for an
- * invalid slot or interval, an ISO slot, or a device whose speed is not yet
- * known. */
+ * Binding the slot again removes the interval.
+ * For a slot with split transactions (XUH_ConfigureSplit()), the endpoint is
+ * that of a full-speed device: bInterval is in frames, and the slot must be
+ * an IN slot. Each transfer, also a new one, is then tried only at the start
+ * of a frame whose number is a multiple of the interval, and its result
+ * comes two to four microframes later.
+ * Returns 0, or -1 for an invalid slot or interval, an ISO slot, an OUT slot
+ * with split transactions, or a device whose speed is not yet known. */
 int XUH_ConfigureInterruptEndpoint(XUH_Ep ep, unsigned interval);
 
 /* Configure an idle, bound high-speed ISO slot after enumeration. Pass the

@@ -31,7 +31,8 @@
  *  18 cancel request: the scheduler ends the transfer when it next comes to the slot
  *  19 start-split token, or 0 for a slot with no split transactions
  *  20 complete-split token
- *  21 split state: 1 after a start-split that the hub accepted
+ *  21 split state: not 0 from a start-split until its complete-split has a result
+ *  22 bytes that a complete-split gave with MDATA
  *
  * At high speed a byte takes 16.7 ns, so the paths from the device's PID to its
  * first word, round the word loops and from the end of a data packet to the ACK
@@ -48,6 +49,8 @@
 #define USB_PIDn_STALL                  0x1e
 #define USB_PIDn_DATA0                  0xc3
 #define USB_PIDn_DATA1                  0x4b
+#define USB_PIDn_MDATA                  0x0f
+#define USB_PIDn_ERR                    0x3c
 #define DATA_PID_TOGGLE                 0x88    /* DATA0 ^ DATA1 */
 
 /* Transfer error codes sent to the client; must match xuh.h */
@@ -855,7 +858,25 @@ XUH_OutTimeout:
  * The slot has the two SPLIT tokens. Word 21 is 1 from the ACK of a
  * start-split until the complete-split has a result. A slot is deferred to
  * the next tick after that ACK and after a NYET: XUH_Defer. None of this
- * adds an instruction to the time-critical paths of the other slots. */
+ * adds an instruction to the time-critical paths of the other slots.
+ *
+ * An interrupt IN slot (one with a service period) has periodic split
+ * transactions. The hub gives no handshake to the start-split, and has the
+ * result two to four microframes later:
+ *
+ *   tick Y      start-split, in a tick that is a multiple of the period,
+ *               which is the first microframe of a frame       state 1
+ *   tick Y+1    nothing                                        state 2
+ *   tick Y+2    complete-split                                 state 3 after it
+ *   tick Y+3    complete-split, if the one before gave NYET    state 4 after it
+ *   tick Y+4    complete-split, if the one before gave NYET
+ *
+ * A complete-split can give the first part of the data with the PID MDATA,
+ * and the next one the rest. The first part stays at the start of the
+ * buffer, and the rest goes to the next word boundary after it: the client
+ * moves it down. Word 22 has the number of bytes of the first part. After a
+ * NAK, or NYET to the last complete-split, the slot sleeps until its next
+ * period. */
 
 /* Send the SPLIT token in r3 and wait for the gap before the next token */
 #define SPLIT_TOKEN(gap) \
@@ -899,6 +920,8 @@ XUH_SplitToken:                         // The token alone: the hub answers with
  * The complete-split uses the receive path of an IN without a split. */
 XUH_SplitIn:
     ldw         r10, r11[10]            // State (word 21)
+    ldw         r8, r11[6]              // Service period (word 17)
+    bt          r8, XUH_SplitInPeriodic
     bt          r10, XUH_SplitInComplete
     ldap        r11, XUH_SplitEnd
     setv        res[r5], r11
@@ -912,6 +935,35 @@ XUH_SplitInComplete:
     ldap        r11, XUH_InWord
     sub         r6, r6, 4               // XUH_InWord stores after counting
     bu          XUH_InToken
+
+/* Interrupt IN. r10: state, r8: service period, and as for XUH_SplitIn. */
+XUH_SplitInPeriodic:
+    bt          r10, XUH_SplitInPeriodicNext
+    ldw         r7, dp[sofCounter]      // Start only in a tick that is a multiple of the period
+    sub         r7, r7, 1
+    sub         r8, r8, 1
+    and         r7, r7, r8
+    bt          r7, XUH_Pending         // The slot sleeps until that tick
+    stw         r7, r11[11]             // r7 is 0: no first part of the data
+    ldc         r7, 1
+    stw         r7, r11[10]
+    SPLIT_TOKEN(XUH_SplitInPeriodicGap)
+    ldw         r11, r4[3]
+    outpw       res[r1], r11, 24        // Token. The hub gives no handshake.
+    syncr       res[r1]
+    bu          XUH_Defer
+XUH_SplitInPeriodicNext:
+    eq          r7, r10, 1
+    bf          r7, XUH_SplitInPeriodicComplete
+    ldc         r7, 2                   // The tick after the start-split: nothing
+    stw         r7, r11[10]
+    bu          XUH_Defer
+XUH_SplitInPeriodicComplete:
+    ldw         r7, r11[11]             // After a first part, receive at the next word boundary
+    add         r7, r7, 3
+    shr         r7, r7, 2
+    ldaw        r6, r6[r7]
+    bu          XUH_SplitInComplete
 
 /* End of the hub's handshake to a start-split, or to the complete-split of
  * an OUT or SETUP */
@@ -959,6 +1011,9 @@ XUH_InSplitData:
     ldw         r6, r4[4]
     shr         r10, r6, 8
     bf          r10, XUH_InProtocol     // Not a slot with split transactions
+    ldc         r10, USB_PIDn_MDATA
+    eq          r10, r10, r7
+    bt          r10, XUH_InSplitPartial
     zext        r6, 8                   // The expected PID
     xor         r10, r6, r7
     bf          r10, XUH_InSplitAdvance
@@ -977,7 +1032,33 @@ XUH_InSplitAdvance:
     ldc         r6, XUH_SPLIT_IN_PID_FLAG
     or          r10, r10, r6
     stw         r10, r4[4]
-    bu          XUH_InComplete
+    shl         r9, r9, 2               // The length, as XUH_InComplete makes it,
+    shr         r11, r11, 3
+    add         r9, r9, r11
+    sub         r9, r9, 2
+    ldaw        r10, r4[11]
+    ldw         r6, r10[11]             // and the first part, if there was one
+    add         r9, r9, r6
+    bu          XUH_Complete
+
+/* The first part of the data of an interrupt IN, with the PID MDATA: the
+ * next complete-split has the rest. There is only one first part, and no
+ * complete-split after the third. */
+XUH_InSplitPartial:
+    shl         r9, r9, 2
+    shr         r11, r11, 3
+    add         r9, r9, r11
+    sub         r9, r9, 2
+    ldaw        r10, r4[11]
+    ldw         r6, r10[11]
+    bt          r6, XUH_InProtocol
+    ldw         r6, r10[10]
+    eq          r3, r6, 4
+    bt          r3, XUH_InProtocol
+    stw         r9, r10[11]
+    add         r6, r6, 1
+    stw         r6, r10[10]
+    bu          XUH_Defer
 
 /* NAK to an IN. In a complete-split it is the answer of the device: start
  * again. The state of a slot with no split transactions is always 0. */
@@ -990,20 +1071,37 @@ XUH_InNak:
 /* A handshake to an IN that is not NAK or STALL. r9: 0. NYET to a
  * complete-split: the hub has no result yet. */
 XUH_InNyet:
+    ldc         r6, USB_PIDn_MDATA      // A first part of one word, not yet read
+    eq          r6, r6, r7
+    bt          r6, XUH_InWordUnread
+    ldaw        r10, r4[11]
+    ldw         r3, r10[10]
+    bf          r3, XUH_InProtocol      // Not in a complete-split
+    ldc         r6, USB_PIDn_ERR        // The hub got a damaged packet from the device:
+    eq          r6, r6, r7              // as if the device had no data
+    bt          r6, XUH_InNak
     ldc         r6, USB_PIDn_NYET
     eq          r6, r6, r7
     bf          r6, XUH_InProtocol
-    ldaw        r10, r4[11]
-    ldw         r6, r10[10]
+/* r10: word 11 of the slot, r3: state. Make the complete-split again in the
+ * next tick. An interrupt slot has three of them. After the last one it
+ * starts again in its next period, as after a NAK. */
+XUH_InSplitAgain:
+    ldw         r6, r10[6]              // Service period (word 17)
+    bf          r6, XUH_Defer
+    add         r3, r3, 1
+    stw         r3, r10[10]
+    ldc         r6, 5
+    lsu         r6, r3, r6
     bt          r6, XUH_Defer
-    bu          XUH_InProtocol
+    bu          XUH_InNak
 
 /* Data with a bad CRC. The hub keeps the data of a split transaction, so
  * the complete-split is made again. */
 XUH_InRetry:
     ldaw        r10, r4[11]
-    ldw         r6, r10[10]
-    bt          r6, XUH_Defer
+    ldw         r3, r10[10]
+    bt          r3, XUH_InSplitAgain
     bu          XUH_Pending
 
 .size XUH_IoLoop, .-XUH_IoLoop
