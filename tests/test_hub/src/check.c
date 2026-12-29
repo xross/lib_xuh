@@ -13,6 +13,7 @@
 #define VENDOR_OUT 0x40
 #define REQUEST_PATTERN 1
 #define REQUEST_UNPLUG 3
+#define REQUEST_PLUG 5
 #define REQUEST_DONE 0xff
 
 #define MS 100000u /* Reference clock ticks */
@@ -63,14 +64,13 @@ void check_hub(chanend c_out[2], chanend c_in[3])
     expect("ports", hub.portCount, 5);
     expect("current of the hub", hub.busCurrent, 100);
 
-    /* Every port has power, and each device has connected */
-    port_status("port 1 with power", 1, XUH_HUB_PORT_POWER | XUH_HUB_PORT_CONNECTION,
-                XUH_HUB_CHANGE_CONNECTION);
+    /* Every port has power, and each device has connected. The driver has
+     * cleared the reports of these connections. */
+    port_status("port 1 with power", 1, XUH_HUB_PORT_POWER | XUH_HUB_PORT_CONNECTION, 0);
     port_status("port 2 with power", 2, XUH_HUB_PORT_POWER, 0);
     expect("status of port 0", XUH_Hub_GetPortStatus(&hub, 0, &status, &change), XUH_ERR_PROTOCOL);
     expect("status of port 6", XUH_Hub_GetPortStatus(&hub, 6, &status, &change), XUH_ERR_PROTOCOL);
-    expect("changes after power", XUH_Hub_WaitForChange(&hub, 10 * MS, &ports), XUH_OK);
-    expect("ports with a change after power", (int)ports, 0x3a);
+    expect("no change after the open", XUH_Hub_WaitForChange(&hub, 2 * MS, &ports), XUH_ERR_TIMEOUT);
 
     expect("port 1", XUH_Hub_EnumeratePort(&hub, 1, &child[0], &device[0]), XUH_OK);
     expect("address of the device on port 1", device[0].address, XUH_DEVICE_ADDRESS + 1);
@@ -112,6 +112,19 @@ void check_hub(chanend c_out[2], chanend c_in[3])
     port_status("port 4 after the clear", 4, XUH_HUB_PORT_POWER, 0);
     expect("no change after the clear", XUH_Hub_WaitForChange(&hub, 2 * MS, &ports), XUH_ERR_TIMEOUT);
     pattern_in(&child[0], "control IN from port 1 after the removal", 0x28, 8);
+
+    /* The peer puts a device on port 2. Its connection changes again at
+     * first: the driver does not reset the port then, and the hub reports
+     * the port again. */
+    expect("plug", XUH_Host_ControlNoData(&host, VENDOR_OUT, REQUEST_PLUG, 2, 0), XUH_OK);
+    expect("change after the connection", XUH_Hub_WaitForChange(&hub, 20 * MS, &ports), XUH_OK);
+    expect("port with the connection", (int)ports, 0x04);
+    expect("port 2, not stable", XUH_Hub_EnumeratePort(&hub, 2, &extra, &none), XUH_ERR_DISCONNECTED);
+    expect("change reported again", XUH_Hub_WaitForChange(&hub, 20 * MS, &ports), XUH_OK);
+    expect("port reported again", (int)ports, 0x04);
+    expect("port 2, stable", XUH_Hub_EnumeratePort(&hub, 2, &extra, &none), XUH_OK);
+    expect("device on port 2", none.vendorId, 0x7777);
+    pattern_in(&extra, "control IN from port 2", 0x48, 8);
 
     expect("end of the test", XUH_Host_ControlNoData(&host, VENDOR_OUT, REQUEST_DONE, 0, 0), XUH_OK);
     printstrln("PASS: devices behind the hub enumerated");

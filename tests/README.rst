@@ -50,8 +50,10 @@ device on port 2, a full-speed device on port 3 and a device on port 5 that
 leaves during the reset of its port. It checks the port power,
 that the driver waits for the end of each port reset, the enumeration of the
 two high-speed devices, the results for the other two ports, that a port with
-a device that is not used is disabled again, and the status change reports,
-also after the peer takes a device off its port.
+a device that is not used is disabled again, and the status change reports
+after the peer takes a device off its port and puts a new device on a port.
+The connection of the new device changes again at first, and the test checks
+that the driver resets the port only when it is stable.
 
 ``test_hs_bulk_out`` sends high-speed OUT packets of 0 to 10, 13 and 18 bytes
 to a peer that checks each token, data PID, payload and CRC16, and ACKs it.

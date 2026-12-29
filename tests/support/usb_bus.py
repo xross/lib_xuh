@@ -23,6 +23,7 @@ VENDOR_IN, VENDOR_OUT = 0xc0, 0x40
 REQUEST_PATTERN = 1     # Vendor IN: wLength bytes that count up from the low byte of wValue
 REQUEST_STORE = 2       # Vendor OUT: the data stage is kept in Device.stored
 REQUEST_UNPLUG = 3      # Vendor OUT to a Hub, no data: take the device off port wValue
+REQUEST_PLUG = 5        # Vendor OUT to a Hub, no data: put the spare device on port wValue
 REQUEST_DONE = 0xff     # Vendor OUT, no data: the bus model stops
 
 # Hub class
@@ -112,14 +113,20 @@ class Device:
 
 class Hub(Device):
     """A high-speed hub. `ports` has a Device or None for each downstream
-    port. Endpoint 1 is the status change endpoint. The first read of the
+    port, and `spares` a Device for a port number, which REQUEST_PLUG puts on
+    that port. `bounces` has, for each port, the number of times that the
+    connection of a new device changes again just after its report is
+    cleared. Endpoint 1 is the status change endpoint. The first read of the
     port status after a port reset shows the reset in progress, and the
     second shows it complete. A device that is not high speed gets no address:
     the model has no split transactions."""
 
-    def __init__(self, name, descriptor, configuration, ports, power_good=1, leaves_in_reset=()):
+    def __init__(self, name, descriptor, configuration, ports, power_good=1, leaves_in_reset=(),
+                 spares=None):
         super().__init__(name, descriptor, configuration, address=0)
         self.ports = list(ports)
+        self.spares = dict(spares or {})
+        self.bounces = [0] * len(ports)
         self.leaves_in_reset = leaves_in_reset  # Port numbers whose device leaves during the reset
         self.status = [0] * len(ports)
         self.change = [0] * len(ports)
@@ -136,6 +143,12 @@ class Hub(Device):
     def control(self, request_type, request, value, index, length, data):
         if request_type == HUB_IN and request == GET_DESCRIPTOR and value >> 8 == DESC_HUB:
             return self.hub_descriptor[:length]
+        if request_type == VENDOR_OUT and request == REQUEST_PLUG:
+            port = value - 1
+            self.ports[port] = self.spares.pop(value)
+            self.status[port] |= STATUS_CONNECTION
+            self.change[port] |= CHANGE_CONNECTION
+            return b""
         if request_type == VENDOR_OUT and request == REQUEST_UNPLUG:
             port = value - 1
             self.ports[port].address = None
@@ -165,6 +178,8 @@ class Hub(Device):
                 self.change[port] |= CHANGE_CONNECTION
         elif request == SET_FEATURE and value == PORT_RESET:
             assert self.status[port] & STATUS_CONNECTION, f"Reset of port {index} with no device"
+            assert not self.bounces[port] and not self.change[port] & CHANGE_CONNECTION, \
+                f"Reset of port {index} before its connection is stable"
             self.status[port] = (self.status[port] & ~STATUS_ENABLE) | STATUS_RESET
             self.reset_reads[port] = 0
             if index in self.leaves_in_reset:
@@ -177,6 +192,9 @@ class Hub(Device):
                 device.address = None
         elif request == CLEAR_FEATURE and C_PORT_CONNECTION <= value < C_PORT_CONNECTION + 5:
             self.change[port] &= ~(1 << (value - C_PORT_CONNECTION))
+            if value == C_PORT_CONNECTION and self.bounces[port]:
+                self.bounces[port] -= 1
+                self.change[port] |= CHANGE_CONNECTION
         else:
             return None
         self.features.append(("set" if request == SET_FEATURE else "clear", value, index))
