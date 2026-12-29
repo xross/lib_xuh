@@ -178,6 +178,11 @@ interface. ``context`` is then the host context to use with the class driver:
         XUH_Msc_Open(&msc, context, &device);
     }
 
+The call returns ``XUH_ERR_UNSUPPORTED`` if no device has such an interface.
+If the enumeration of a device behind the hub fails, the call goes on to the
+other ports. If none of them has such a device, it returns the status of that
+failure, because the device that failed can be the wanted one.
+
 An application that uses more than one device behind a hub uses the calls
 below.
 

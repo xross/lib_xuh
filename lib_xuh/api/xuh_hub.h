@@ -78,8 +78,12 @@ typedef struct {
  * The ports after it are not reset. The hub structure is not kept, so
  * XUH_Hub_WaitForChange() cannot be used: an application that needs more
  * than one device behind the hub uses XUH_Hub_Open() itself.
- * Returns XUH_ERR_UNSUPPORTED if no device has such an interface. `device`
- * then describes the last device that was enumerated. */
+ * Returns XUH_ERR_UNSUPPORTED if no device has such an interface. If the
+ * enumeration of a device behind the hub failed, and no other device has such
+ * an interface, the result is the status of the first such failure: that
+ * device can be the wanted one. In both cases `device` describes the last
+ * device that was enumerated with success, which is the hub if there was no
+ * other. The function has an XUH_Device on its stack. */
 XUH_Status XUH_Hub_WaitForDevice(XUH_Host *host, XUH_Host *child, XUH_Device *device,
                                  int classCode, int subClass, int protocol, XUH_Host **context);
 

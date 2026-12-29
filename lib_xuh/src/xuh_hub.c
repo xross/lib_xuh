@@ -345,6 +345,8 @@ XUH_Status XUH_Hub_WaitForDevice(XUH_Host *host, XUH_Host *child, XUH_Device *de
                                  int classCode, int subClass, int protocol, XUH_Host **context)
 {
     XUH_Hub hub;
+    XUH_Device behind;
+    XUH_Status failure = XUH_ERR_UNSUPPORTED;
     XUH_Status status = XUH_Host_WaitForDevice(host, device);
 
     *context = host;
@@ -360,12 +362,26 @@ XUH_Status XUH_Hub_WaitForDevice(XUH_Host *host, XUH_Host *child, XUH_Device *de
     }
     for (unsigned port = 1; port <= hub.portCount; port++)
     {
-        if (XUH_Hub_EnumeratePort(&hub, port, child, device) == XUH_OK &&
-            XUH_Device_FindInterface(device, classCode, subClass, protocol) >= 0)
+        /* XUH_Hub_EnumeratePort() clears its result first, also for a port
+         * with no device: so not into `device` */
+        status = XUH_Hub_EnumeratePort(&hub, port, child, &behind);
+        if (status == XUH_OK)
         {
-            *context = child;
-            return XUH_OK;
+            *device = behind;
+            if (XUH_Device_FindInterface(device, classCode, subClass, protocol) >= 0)
+            {
+                *context = child;
+                return XUH_OK;
+            }
+        }
+        else if (status != XUH_ERR_DISCONNECTED && status != XUH_ERR_UNSUPPORTED &&
+                 failure == XUH_ERR_UNSUPPORTED)
+        {
+            /* A fault, not a port with no device or with a device that the
+             * library cannot use. That device can be the wanted one: the
+             * fault is the result if no other port has such a device. */
+            failure = status;
         }
     }
-    return XUH_ERR_UNSUPPORTED;
+    return failure;
 }
