@@ -252,7 +252,12 @@ XUH_Status XUH_Hub_WaitForChange(XUH_Hub *hub, unsigned ticks, unsigned *ports)
     if (!XUH_InTransfer_WaitFor(hub->statusIn, ticks, &result)) return XUH_ERR_TIMEOUT;
     hub->statusActive = 0;
     if (result < 0) return XUH_Host_TransferStatus(result);
-    /* One bit for the hub and one for each port, in whole bytes */
+    /* One bit for the hub and one for each port, in whole bytes. A shorter
+     * report, which can have no byte at all, does not have each port. */
+    if ((unsigned)result < (hub->portCount + 8u) / 8u)
+    {
+        return XUH_ERR_PROTOCOL;
+    }
     const uint8_t *data = (const uint8_t *)hub->statusData;
     for (int i = 0; i < result && i < 4; i++) *ports |= (unsigned)data[i] << (8 * i);
     return XUH_OK;

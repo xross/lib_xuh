@@ -98,6 +98,8 @@ XUH_Status XUH_Hub_EnumeratePort(XUH_Hub *hub, unsigned port, XUH_Host *child, X
  * XUH_Hub_GetPortStatus(). A change bit stays set, and is reported again,
  * until it is cleared: XUH_Hub_EnumeratePort() clears the bits of its port,
  * and XUH_Hub_ClearPortChanges() clears them without a reset.
+ * Returns XUH_ERR_PROTOCOL for a report that is too short to have a bit for
+ * each port.
  * The first call claims one IN channel slot and keeps it, with a transfer
  * active between calls. It needs one free hardware timer on the tile during
  * the wait. Returns XUH_ERR_UNSUPPORTED if the hub has no status change
