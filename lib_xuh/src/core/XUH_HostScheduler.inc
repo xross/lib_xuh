@@ -73,8 +73,12 @@ XUH_WaitForTick:
 
 /* Each tick starts with no slot deferred but those that sleep. A sleeping
  * slot is ready, so its entry in the channel array is its structure. Wake it
- * in a tick that is a multiple of its period. This takes two instructions
- * when no slot sleeps, and 17 more for each one that does. */
+ * in a tick that is a multiple of its period. A slot that is awake stays
+ * awake until it had its turn: if the other slots give it none in this tick,
+ * it is tried in a tick after it, not at the next multiple. The period is
+ * the longest time that the device allows between two tries, so a late try
+ * must not become a missed one. This takes two instructions when no slot
+ * sleeps, and 17 more for each one that does. */
 XUH_Schedule:
     ldw         r3, sp[SP_SLEEPING]
     bf          r3, XUH_Woken

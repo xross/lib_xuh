@@ -62,9 +62,12 @@ int XUH_BindSlot(XUH_Ep ep, unsigned deviceAddress, unsigned endpointAddress);
 
 /* Set the service interval of an idle, bound interrupt slot after
  * enumeration. Pass the endpoint descriptor's bInterval. A transfer is first
- * tried at once. When the device answers NAK, it is then tried again only in
- * ticks whose number is a multiple of the interval, not in each tick, and
- * the other slots are served meanwhile. At high speed the interval is
+ * tried at once. When the device answers NAK, the slot then waits for a tick
+ * whose number is a multiple of the interval, not for the next tick, and
+ * the other slots are served meanwhile. If the other slots give it no turn in
+ * that tick (at full speed a tick has one transaction), it has its turn in a
+ * tick after that one. It does not wait for the next multiple: the host must
+ * not try less often than the interval. At high speed the interval is
  * 2^(bInterval - 1) microframes (bInterval 1 to 16). At full speed it is the
  * largest power of two frames that is not more than bInterval (1 to 255).
  * Binding the slot again removes the interval. Returns 0, or -1 for an

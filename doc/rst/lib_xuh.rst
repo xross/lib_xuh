@@ -254,9 +254,13 @@ next tick. That is correct for control and bulk endpoints. An interrupt
 endpoint has a service interval, ``bInterval`` in its descriptor, and its
 device usually answers NAK until it has something to send.
 ``XUH_ConfigureInterruptEndpoint()`` gives a bound slot that interval. A
-transfer on the slot is first tried at once. After a NAK it is tried again
-only in ticks whose number is a multiple of the interval, and the other slots
-are served meanwhile.
+transfer on the slot is first tried at once. After a NAK the slot waits for a
+tick whose number is a multiple of the interval, and the other slots are
+served meanwhile. If the other slots give it no turn in that tick, it has its
+turn in a tick after that one, and does not wait for the next multiple. For
+example, at full speed a tick has one transaction, so the second of two slots
+that wait for the same tick is tried one tick later. The host must not try
+less often than the interval, and it can try more often.
 
 At high speed the interval is 2^(``bInterval`` - 1) microframes. At full speed
 ``bInterval`` is in frames, and the host uses the largest power of two frames
