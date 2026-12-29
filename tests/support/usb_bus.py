@@ -29,6 +29,7 @@ REQUEST_STORE = 2       # Vendor OUT: the data stage is kept in Device.stored
 REQUEST_UNPLUG = 3      # Vendor OUT to a Hub, no data: take the device off port wValue
 REQUEST_QUEUE = 4       # Vendor OUT: the data stage is a packet for IN endpoint wValue
 REQUEST_PLUG = 5        # Vendor OUT to a Hub, no data: put the spare device on port wValue
+REQUEST_MODEL = 6       # Vendor OUT, no data: for a subclass of Bus, in control_complete()
 REQUEST_DONE = 0xff     # Vendor OUT, no data: the bus model stops
 
 # Hub class
@@ -120,7 +121,7 @@ class Device:
         if request_type == VENDOR_OUT and request == REQUEST_QUEUE:
             self.to_send.setdefault(value, []).append(data)
             return b""
-        if request_type == VENDOR_OUT and request == REQUEST_DONE:
+        if request_type == VENDOR_OUT and request in (REQUEST_DONE, REQUEST_MODEL):
             return b""
         return None
 
@@ -152,7 +153,9 @@ class Hub(Device):
     The translator keeps the result of each start-split until a
     complete-split collects it. It answers NYET to a complete-split that
     comes sooner than `transaction_ns` after the start-split: the time that
-    the transaction takes on the full-speed side."""
+    the transaction takes on the full-speed side. A complete-split must come
+    in a later microframe than the start-split, and than the complete-split
+    before it for the same transaction."""
 
     def __init__(self, name, descriptor, configuration, ports, power_good=1, leaves_in_reset=(),
                  spares=None, deaf=None, late=()):
@@ -177,10 +180,15 @@ class Hub(Device):
         self.reset_reads = [0] * len(ports)
         self.stall_reset_read = set()   # Port numbers: STALL to the first status read in a port reset
         self.features = []      # ("set" or "clear", feature, port) of each request
-        self.results = {}       # (port, token): [result, time of the start-split]
+        # (port, token): [result, time of the start-split, microframe of the
+        # last split, NYET to the next complete-split]
+        self.results = {}
         self.transaction_ns = 60_000
+        self.slow = 0           # Transactions whose first complete-split gets NYET
         self.busy = 0           # Start-splits to answer NAK first
         self.corrupt = 0        # Data packets of a complete-split to send with a bad CRC first
+        self.silent_starts = 0      # Start-splits to give no answer first
+        self.silent_completes = 0   # Complete-splits to give no answer first: the result is lost
         self.starts = self.nyets = 0
         self.hub_descriptor = bytes((9, DESC_HUB, len(ports), 0x09, 0x00, power_good, 100, 0x00, 0xff))
 
@@ -344,7 +352,9 @@ class Bus(HighSpeedDevice):
         return packet[0], packet[1:-2]
 
     def run_script(self):
-        while not self.done:
+        # After the request that ends the test, the host can still have
+        # results to collect from a hub
+        while not self.done or any(device.results for device in self.devices if isinstance(device, Hub)):
             packet = self.next_token()
             if packet[0] == SPLIT:
                 self.split(packet)
@@ -398,8 +408,12 @@ class Bus(HighSpeedDevice):
         assert value >> 17 == (2 if endpoint else 0), \
             f"Endpoint type {value >> 17} in the SPLIT token for endpoint {endpoint}"
         key = (port, following)
+        microframe = len(self.sof_starts)
         if not complete:
             data = None if pid == IN else self.receive_data(f"start-split to {device.name}")
+            if hub.silent_starts:
+                hub.silent_starts -= 1
+                return
             if hub.busy:
                 hub.busy -= 1
                 self.handshake(NAK)
@@ -408,13 +422,22 @@ class Bus(HighSpeedDevice):
             # The hub tries a device that gives no answer three times, and
             # then has STALL as the result
             result = STALL if device.deaf else self.transact(device, pid, endpoint, data)
-            hub.results[key] = [result, self.xsi.get_time()]
+            hub.results[key] = [result, self.xsi.get_time(), microframe, hub.slow > 0]
+            hub.slow -= hub.slow > 0
             hub.starts += 1
             self.handshake(ACK)
             return
         assert key in hub.results, f"Complete-split to {device.name} with no start-split"
-        result, started = hub.results[key]
-        if (self.xsi.get_time() - started) / FS_PER_NS < hub.transaction_ns:
+        result, started, last, slow = hub.results[key]
+        assert microframe > last, f"Complete-split to {device.name} in the microframe of the split before it"
+        hub.results[key][2] = microframe
+        if hub.silent_completes:
+            # The host gets no answer and gives up. The hub drops the result.
+            hub.silent_completes -= 1
+            del hub.results[key]
+            return
+        if slow or (self.xsi.get_time() - started) / FS_PER_NS < hub.transaction_ns:
+            hub.results[key][3] = False
             hub.nyets += 1
             self.handshake(NYET)
             return

@@ -21,6 +21,7 @@
 #define REQUEST_PATTERN 1
 #define REQUEST_STORE 2
 #define REQUEST_QUEUE 4
+#define REQUEST_MODEL 6
 #define REQUEST_DONE 0xff
 
 #define MS 100000u /* Reference clock ticks */
@@ -94,6 +95,14 @@ static void bulk_in(XUH_Ep ep, const char *what, unsigned length, unsigned seed)
     check_pattern(what, length, seed);
 }
 
+/* Tell the peer that the hub must not answer the next start-split (1) or
+ * complete-split (2) */
+static void silence(XUH_Ep out, XUH_Ep in, unsigned phase)
+{
+    setup(out, "request to the peer", VENDOR_OUT, REQUEST_MODEL, phase, 0);
+    expect("request to the peer", XUH_InTransfer(in, buffer), 0);
+}
+
 void check_split(chanend c_out[4], chanend c_in[4])
 {
     /* Initialise every peer in the order the manager publishes its handles. */
@@ -110,8 +119,8 @@ void check_split(chanend c_out[4], chanend c_in[4])
 
     /* The bus speed is known when a transfer has completed */
     XUH_SetDeviceAddress(HIGH_SPEED_DEVICE);
-    expect("split before the bus speed is known",
-           XUH_BindSlot(split_out, FULL_SPEED_DEVICE, 0x02) | !XUH_ConfigureSplit(split_out, HUB, HUB_PORT), 0);
+    expect("bind before the bus speed is known", XUH_BindSlot(split_out, FULL_SPEED_DEVICE, 0x02), 0);
+    expect("split before the bus speed is known", XUH_ConfigureSplit(split_out, HUB, HUB_PORT), -1);
     control_in(default_out, default_in, "control IN from the high-speed device", 0x10, 20, 64);
 
     expect("bind", XUH_BindSlot(split_control_out, FULL_SPEED_DEVICE, 0x00) |
@@ -123,11 +132,11 @@ void check_split(chanend c_out[4], chanend c_in[4])
     expect("hub address 128", XUH_ConfigureSplit(split_out, 128, HUB_PORT), -1);
     expect("hub port 0", XUH_ConfigureSplit(split_out, HUB, 0), -1);
     expect("hub port 128", XUH_ConfigureSplit(split_out, HUB, 128), -1);
-    expect("split of an ISO slot", XUH_ConfigureIsoEndpoint(refused_in, 64, 1) |
-           !XUH_ConfigureSplit(refused_in, HUB, HUB_PORT), 0);
+    expect("ISO slot", XUH_ConfigureIsoEndpoint(refused_in, 64, 1), 0);
+    expect("split of an ISO slot", XUH_ConfigureSplit(refused_in, HUB, HUB_PORT), -1);
     expect("bind again", XUH_BindSlot(refused_in, FULL_SPEED_DEVICE, 0x83), 0);
-    expect("split of an interrupt slot", XUH_ConfigureInterruptEndpoint(refused_in, 4) |
-           !XUH_ConfigureSplit(refused_in, HUB, HUB_PORT), 0);
+    expect("interrupt slot", XUH_ConfigureInterruptEndpoint(refused_in, 4), 0);
+    expect("split of an interrupt slot", XUH_ConfigureSplit(refused_in, HUB, HUB_PORT), -1);
     expect("bind again", XUH_BindSlot(refused_in, FULL_SPEED_DEVICE, 0x83), 0);
     expect("split", XUH_ConfigureSplit(split_control_out, HUB, HUB_PORT) |
            XUH_ConfigureSplit(split_control_in, HUB, HUB_PORT) |
@@ -181,6 +190,24 @@ void check_split(chanend c_out[4], chanend c_in[4])
     expect("split IN after a cancel", XUH_InTransfer(refused_in, held), 6);
     for (unsigned i = 0; i < 6; i++)
         if (held[i] != (uint8_t)(0xc0 + i)) expect("split IN data after a cancel", held[i], 0xc0 + i);
+
+    /* A hub that does not answer: the transfer ends with a timeout, and the
+     * host makes no more split transactions for it. The peer fails the test
+     * if a complete-split comes for a result that the hub does not have. */
+    for (unsigned phase = 1; phase <= 2; phase++) {
+        const char *what = phase == 1 ? "split with no answer to the start-split"
+                                      : "split with no answer to the complete-split";
+        silence(default_out, default_in, phase);
+        for (unsigned i = 0; i < 8; i++) buffer[i] = (uint8_t)(0xd0 + i);
+        expect(what, XUH_OutTransfer(split_out, buffer, 8), XUH_XFER_ERR_TIMEOUT);
+        silence(default_out, default_in, phase);
+        expect(what, XUH_InTransfer(split_in, buffer), XUH_XFER_ERR_TIMEOUT);
+    }
+    /* The slots work afterwards, with the data toggles that they had */
+    bulk_out(split_out, "split OUT after the timeouts", 0x70);
+    control_out(split_control_out, split_control_in, "queue a packet after the timeouts", REQUEST_QUEUE,
+                2, 0xe0, 7, 8);
+    bulk_in(split_in, "split IN after the timeouts", 7, 0xe0);
 
     setup(default_out, "end of the test", VENDOR_OUT, REQUEST_DONE, 0, 0);
     expect("end of the test", XUH_InTransfer(default_in, buffer), 0);

@@ -166,7 +166,9 @@ the token after it, that the host sends no handshake for the data of a
 complete-split, and that no result stays in the hub. The test has start-splits
 that the hub refuses, packets that the device refuses, a complete-split that
 comes before the hub has the result, data with a bad CRC, a STALL, transfers
-to a high-speed device meanwhile, and a cancelled transfer.
+to a high-speed device meanwhile, a cancelled transfer, and a hub that gives
+no answer to a start-split or to a complete-split. The peer also checks that
+each complete-split comes in a later microframe than the split before it.
 
 ``test_slots`` runs at both speeds. The peer refuses every packet of a transfer
 on one slot, and checks that transfers on the last OUT and IN slots still get
