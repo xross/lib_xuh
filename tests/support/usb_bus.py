@@ -57,6 +57,7 @@ class Device:
         self.received = {}      # OUT endpoint number: payloads
         self.to_send = {}       # IN endpoint number: payloads not yet sent
         self.toggles = {}       # Endpoint address: next data PID
+        self.no_halt = set()    # Endpoint addresses for which ClearFeature(ENDPOINT_HALT) gets STALL
         self.new_address = None
 
     def control(self, request_type, request, value, index, length, data):
@@ -76,6 +77,8 @@ class Device:
             return bytes(2)[:length]
         if request_type == 0x02 and request == CLEAR_FEATURE and value == 0:
             # ENDPOINT_HALT: the endpoint (wIndex) starts again with DATA0
+            if index in self.no_halt:
+                return None
             self.toggles[index] = DATA0
             return b""
         if request_type == VENDOR_IN and request == REQUEST_PATTERN:

@@ -40,7 +40,9 @@ fails the test if a control transfer starts while another is in progress. It
 also fails the test for a data packet with the wrong data toggle: the test
 gives back the slot of an endpoint after three packets and claims it again,
 and checks that the host core sends ``ClearFeature(ENDPOINT_HALT)`` for the
-endpoints that get a slot again, and for no other.
+endpoints that get a slot again, and for no other. A claim of an endpoint
+that has a slot fails with no request to the device, and a claim is good
+when the device answers that request with STALL.
 
 ``test_hs_bulk_out`` sends high-speed OUT packets of 0 to 10, 13 and 18 bytes
 to a peer that checks each token, data PID, payload and CRC16, and ACKs it.

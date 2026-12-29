@@ -140,6 +140,25 @@ void check_host_child(chanend c_out[3], chanend c_in[3])
     expect("claim OUT of child A again", XUH_Host_ClaimEndpoint(&child_a, 0x02, &a_out), XUH_OK);
     bulk_out(a_out, "OUT to child A on the new slot", 0x48);
 
+    /* An endpoint that has a slot gets no second one, and no request goes
+     * to the device: the slot in use keeps its data toggle. The same with no
+     * free slot. */
+    expect("claim OUT of child A a second time", XUH_Host_ClaimEndpoint(&child_a, 0x02, &none),
+           XUH_ERR_PROTOCOL);
+    expect("claim IN of child A a second time", XUH_Host_ClaimEndpoint(&child_a, 0x82, &none),
+           XUH_ERR_PROTOCOL);
+    bulk_out(a_out, "OUT to child A after the claims that failed", 0x40);
+
+    /* A device can answer STALL to ClearFeature(ENDPOINT_HALT), as for an ISO
+     * endpoint, which has no data toggle: the peer does that for this
+     * endpoint of child B. The claim is good. After two packets the endpoint
+     * expects DATA0, as the new slot sends. */
+    bulk_out(b_out, "second OUT to child B", 0x78);
+    expect("release OUT of child B", XUH_Host_ReleaseEndpoint(&child_b, b_out), XUH_OK);
+    expect("claim OUT of child B again", XUH_Host_ClaimEndpoint(&child_b, 0x02, &b_out), XUH_OK);
+    bulk_out(b_out, "OUT to child B on the new slot", 0x7c);
+    pattern_in(&child_b, "control IN from child B after the STALL", 0x38, 8);
+
     /* Two tasks: the control transfers of two devices do not mix */
     PAR_JOBS(PJOB(repeat_pattern_in, (&first, 0x90)), PJOB(repeat_pattern_in, (&child_b, 0xa0)));
 
