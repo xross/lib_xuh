@@ -144,7 +144,10 @@ static void enumerate_ports(XUH_Hub *hub)
             printf("Port %u: %04x:%04x, address %u, up to %u mA", port, s->device.vendorId,
                    s->device.productId, s->device.address, s->device.maxPower * 2u);
             status = XUH_Msc_Open(&s->msc, &s->host, &s->device);
-            if (status == XUH_OK) {
+            if (status == XUH_OK && s->msc.blockCount < READ_BLOCKS) {
+                /* Its slots stay claimed: the example has one device less */
+                printf(", mass storage with only %u blocks: not read\n", (unsigned)s->msc.blockCount);
+            } else if (status == XUH_OK) {
                 printf(", mass storage: %u blocks of %u bytes\n", (unsigned)s->msc.blockCount,
                        (unsigned)s->msc.blockSize);
                 s->port = port;
