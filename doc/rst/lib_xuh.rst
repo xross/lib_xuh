@@ -668,7 +668,7 @@ The output has this form, here for a four-port hub with three memory sticks::
     Port 2: abcd:1234, address 4, up to 100 mA, mass storage: 245760 blocks of 512 bytes
     Port 3: 8644:8005, address 5, up to 100 mA, mass storage: 15702088 blocks of 512 bytes
     Port 4: 0951:1666, address 6, up to 498 mA, mass storage: 15364416 blocks of 512 bytes
-    The hub and its devices can take up to 798 mA
+    The hub and the devices that were enumerated can take up to 798 mA
     Reads of 4096 KiB, 32768 bytes at a time, one device at a time:
       Port 2:   325 ms = 12603 KiB/s, checksum 0x64c2d1fb
       Port 3:   258 ms = 15875 KiB/s, checksum 0x4cf0005d
@@ -681,8 +681,10 @@ The output has this form, here for a four-port hub with three memory sticks::
     PASS: every device gave the same data both times
     Done
 
-The current is what the hub and the devices report that they can take. The
-library does not check it against what the host port can supply.
+The current is what the hub and the devices that the example enumerated
+report that they can take. A device on a port that the example did not use
+also has power, and is not in that sum. The library does not check the
+current against what the host port can supply.
 
 USB media player
 ================

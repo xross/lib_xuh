@@ -118,9 +118,13 @@ static void read_alone_then_together(void)
             kibibytes += s->kibibytes;
         }
     }
-    unsigned milliseconds = (unsigned)(elapsed / TICKS_PER_MS);
-    printf("  Total: %u KiB in %u ms = %u KiB/s\n", kibibytes, milliseconds,
-           milliseconds ? kibibytes * 1000 / milliseconds : 0);
+    /* A read that failed has no time: the rate would be too high */
+    if (!failed)
+    {
+        unsigned milliseconds = (unsigned)(elapsed / TICKS_PER_MS);
+        printf("  Total: %u KiB in %u ms = %u KiB/s\n", kibibytes, milliseconds,
+               milliseconds ? kibibytes * 1000 / milliseconds : 0);
+    }
     printf(failed ? "FAIL: a device gave an error or different data\n"
                   : "PASS: every device gave the same data both times\n");
 }
@@ -164,13 +168,16 @@ static void enumerate_ports(XUH_Hub *hub)
                 s->port = port;
                 storageCount++;
             } else if (status == XUH_ERR_UNSUPPORTED) {
-                printf(", not mass storage\n");
+                /* No such interface, or a block size that is not 512 bytes */
+                printf(", no mass storage that the library supports\n");
             } else {
                 printf(", mass storage open failed, status %d\n", status);
             }
         }
     }
-    printf("The hub and its devices can take up to %u mA\n", current);
+    /* Not a limit for the hub: a port that the example did not use has
+     * power too */
+    printf("The hub and the devices that were enumerated can take up to %u mA\n", current);
 }
 
 void UsbHost(chanend c_out[], unsigned n_out, chanend c_in[], unsigned n_in)
