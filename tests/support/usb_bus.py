@@ -14,6 +14,7 @@ from .usb_hs_device import HighSpeedDevice
 from .usb_packets import ACK, DATA0, IN, SOF, crc5, data_packet, token
 
 GET_STATUS, SET_ADDRESS, GET_DESCRIPTOR, SET_CONFIGURATION = 0, 5, 6, 9
+CLEAR_FEATURE = 1
 DESC_DEVICE, DESC_CONFIGURATION = 1, 2
 VENDOR_IN, VENDOR_OUT = 0xc0, 0x40
 REQUEST_PATTERN = 1     # Vendor IN: wLength bytes that count up from the low byte of wValue
@@ -73,6 +74,10 @@ class Device:
             return b""
         if request_type == 0x80 and request == GET_STATUS:
             return bytes(2)[:length]
+        if request_type == 0x02 and request == CLEAR_FEATURE and value == 0:
+            # ENDPOINT_HALT: the endpoint (wIndex) starts again with DATA0
+            self.toggles[index] = DATA0
+            return b""
         if request_type == VENDOR_IN and request == REQUEST_PATTERN:
             return bytes((value + i) & 0xff for i in range(length))
         if request_type == VENDOR_OUT and request == REQUEST_STORE:

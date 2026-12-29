@@ -1,7 +1,7 @@
 import Pyxsim
 from Pyxsim.testers import ComparisonTester
 
-from support.usb_bus import (REQUEST_PATTERN, SET_CONFIGURATION, VENDOR_IN, Bus, Device,
+from support.usb_bus import (CLEAR_FEATURE, REQUEST_PATTERN, SET_CONFIGURATION, VENDOR_IN, Bus, Device,
                              configuration_descriptor, device_descriptor)
 from support.usb_clock import UsbClock
 
@@ -47,8 +47,13 @@ class ThreeDevices(Bus):
         assert child_a.stored == [pattern(10, 0x40)] and child_b.stored == [pattern(10, 0x50)], \
             f"Control OUT data: {child_a.stored} and {child_b.stored}"
         assert first.received == {} and not first.to_send[1], "Data transfers of the first device"
-        assert child_a.received == {2: [pattern(8, 0x60), pattern(8, 0x68)]} and not child_a.to_send[2], \
-            f"Data transfers of child A: {child_a.received}"
+        assert child_a.received == {2: [pattern(8, seed) for seed in (0x60, 0x68, 0x58, 0x48)]} \
+            and not child_a.to_send[2], f"Data transfers of child A: {child_a.received}"
+        # ClearFeature(ENDPOINT_HALT) for each endpoint that got a slot again,
+        # and for no other: it sets the data toggle of the endpoint to DATA0
+        cleared = [(device.name, request[3]) for device in self.devices for request in device.requests
+                   if request[:3] == (0x02, CLEAR_FEATURE, 0)]
+        assert cleared == [("child A", 0x82), ("child A", 0x02)], f"Endpoints cleared: {cleared}"
         assert child_b.received == {2: [pattern(8, 0x70)]}, f"Data transfers of child B: {child_b.received}"
         # The requests of the two tasks, each to its own device
         for device, seed in ((first, 0x90), (child_b, 0xa0)):

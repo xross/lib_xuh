@@ -36,7 +36,11 @@ It enumerates the first device and two children, and checks that control
 transfers and data slots use the address of their device, that a control
 endpoint with 8-byte packets works beside ones with 64, and that two tasks
 that make control transfers to two devices do not mix their stages. The peer
-fails the test if a control transfer starts while another is in progress.
+fails the test if a control transfer starts while another is in progress. It
+also fails the test for a data packet with the wrong data toggle: the test
+gives back the slot of an endpoint after three packets and claims it again,
+and checks that the host core sends ``ClearFeature(ENDPOINT_HALT)`` for the
+endpoints that get a slot again, and for no other.
 
 ``test_hs_bulk_out`` sends high-speed OUT packets of 0 to 10, 13 and 18 bytes
 to a peer that checks each token, data PID, payload and CRC16, and ACKs it.

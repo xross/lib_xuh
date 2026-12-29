@@ -132,6 +132,14 @@ void check_host_child(chanend c_out[3], chanend c_in[3])
     bulk_in(a_in, "IN from child A", 8, 0x80);
     bulk_out(a_out, "second OUT to child A", 0x68);
 
+    /* A slot that is claimed again starts with DATA0. After three packets
+     * the endpoint of the device expects DATA1: the claim makes the device
+     * start with DATA0 too. The peer does not accept a wrong data PID. */
+    bulk_out(a_out, "third OUT to child A", 0x58);
+    expect("release OUT of child A", XUH_Host_ReleaseEndpoint(&child_a, a_out), XUH_OK);
+    expect("claim OUT of child A again", XUH_Host_ClaimEndpoint(&child_a, 0x02, &a_out), XUH_OK);
+    bulk_out(a_out, "OUT to child A on the new slot", 0x48);
+
     /* Two tasks: the control transfers of two devices do not mix */
     PAR_JOBS(PJOB(repeat_pattern_in, (&first, 0x90)), PJOB(repeat_pattern_in, (&child_b, 0xa0)));
 
