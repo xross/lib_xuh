@@ -37,7 +37,14 @@ class HubBus(Bus):
                        late=(1,))
         self.hub.bounces[1] = 1
         self.hub.stable_ns = 1_000_000  # XUH_HUB_CONNECT_TICKS of the test: 1 ms
-        self.hub.short_reports = 1      # The first status change report has no data
+        # The first status change report after the test takes a device off
+        # has no data
+        self.hub.short_reports_on_unplug = 1
+        # The connection of port 6 changes while the driver tries its device
+        self.hub.flaps = {6}
+        # The device that the test takes off port 4 comes back just before
+        # the driver clears the report of that
+        self.hub.reconnect_on_clear = {4: self.on_4}
         super().__init__(clock, [self.hub, self.on_1, self.on_3, self.on_4, self.on_5, self.on_6,
                                  self.spare])
 
@@ -45,18 +52,24 @@ class HubBus(Bus):
         super().run_script()
         print(f"Port 1 reset {self.hub.reset_after_ns[1] / 1000:.0f} us after its device connected",
               file=sys.stderr)
-        assert self.hub.short_reports == 0, "The hub sent no status change report with no data"
+        assert self.hub.short_reports == 0 and self.hub.short_reports_on_unplug == 0, \
+            "The hub sent no status change report with no data"
         addresses = [device.address for device in self.devices]
-        assert addresses == [FIRST_ADDRESS, FIRST_ADDRESS + 1, None, None, None, None, FIRST_ADDRESS + 3], \
+        # The device on port 4 has its second address
+        assert addresses == [FIRST_ADDRESS, FIRST_ADDRESS + 1, None, FIRST_ADDRESS + 3, None, None,
+                             FIRST_ADDRESS + 4], \
             f"Addresses {addresses}"
         features = self.hub.features
         power = [("set", PORT_POWER, port) for port in (1, 2, 3, 4, 5, 6)]
         assert features[:6] == power, f"The first hub requests were {features[:6]}"
         resets = [port for kind, feature, port in features if (kind, feature) == ("set", PORT_RESET)]
-        # Port 4 two times, and port 6 three times: the retries
-        assert resets == [1, 3, 4, 4, 5, 6, 6, 6, 2], f"Port resets: {resets}"
+        # Port 4 two times: the retry. Port 6 one time, before its connection
+        # changed, and three times in the second call. Port 4 again when its
+        # device came back.
+        assert resets == [1, 3, 4, 4, 5, 6, 6, 6, 6, 4, 2], f"Port resets: {resets}"
         disabled = [port for kind, feature, port in features if (kind, feature) == ("clear", PORT_ENABLE)]
-        assert disabled == [3, 5, 6], f"Ports disabled: {disabled}"
+        assert disabled == [3, 5, 6, 6], f"Ports disabled: {disabled}"
+        assert not self.hub.flaps and not self.hub.reconnect_on_clear, "A port event of the model did not occur"
         assert self.on_3.requests == [], f"Requests to the full-speed device: {self.on_3.requests}"
         assert self.on_5.requests == [], f"Requests to the device that left: {self.on_5.requests}"
 

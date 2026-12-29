@@ -63,7 +63,13 @@ driver clears the connection reports at the open. The peer fails the test if a
 port is reset less than ``XUH_HUB_CONNECT_TICKS`` (1 ms in this build) after
 its connection changed. The first status change report of the peer has no
 data: the test checks that the driver gives an error for it, and gets the
-change with the next report.
+change with the next report. Three more cases are for a connection that
+changes at a bad time. After the device on port 5 left during its reset, the
+connection report stays, and the next call clears it. The connection of port
+6 changes during a try that fails: the driver does not reset the port again
+in that call. The device that the test takes off port 4 comes back just
+before the driver clears the report of that: the driver reads the status
+again after the clear and enumerates the device.
 
 ``test_hs_bulk_out`` sends high-speed OUT packets of 0 to 10, 13 and 18 bytes
 to a peer that checks each token, data PID, payload and CRC16, and ACKs it.

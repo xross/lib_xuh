@@ -123,7 +123,13 @@ class Hub(Device):
     connect. With `stable_ns`, the model fails the test for a port reset less
     than that time after the last change of the connection of the port.
     `short_reports` is the number of status change reports to send with no
-    data first. `deaf` has, for a port number, the number of port resets after
+    data first, and `short_reports_on_unplug` the number to send so after the
+    next REQUEST_UNPLUG. `reconnect_on_clear` has, for a port number, a device that
+    connects to the port, which has no device then, just before the host
+    clears the connection report of the port: the clear removes the report
+    of that connection too. `flaps` has the numbers of the ports whose
+    connection changes one time after a port reset is complete: the model
+    reports it at the next read of the port status. `deaf` has, for a port number, the number of port resets after
     which the device gives no answer (-1: all). Endpoint 1 is the status
     change endpoint. The first read of the
     port status after a port reset shows the reset in progress, and the
@@ -139,6 +145,10 @@ class Hub(Device):
         self.connected_at = [0] * len(ports)    # Time of the last change of the connection
         self.reset_after_ns = {}                # Port number: time from that to its first reset
         self.short_reports = 0
+        self.short_reports_on_unplug = 0
+        self.reconnect_on_clear = {}
+        self.flaps = set()
+        self.reset_done = [False] * len(ports)
         self.time = lambda: 0                   # The bus gives the simulated time, in fs
         self.deaf_resets = dict(deaf or {})     # Port number: resets after which its device is deaf
         self.spares = dict(spares or {})
@@ -177,6 +187,7 @@ class Hub(Device):
             port = value - 1
             self.ports[port].address = None
             self.ports[port] = None
+            self.short_reports, self.short_reports_on_unplug = self.short_reports_on_unplug, 0
             self.status[port] &= STATUS_POWER
             self.change[port] |= CHANGE_CONNECTION
             return b""
@@ -200,6 +211,10 @@ class Hub(Device):
                     left = self.deaf_resets.get(index, 0)
                     device.deaf = left != 0
                     self.deaf_resets[index] = left - (left > 0)
+                    self.reset_done[port] = True
+            elif index in self.flaps and self.reset_done[port]:
+                self.flaps.remove(index)
+                self.connect(port)
             return bytes((self.status[port] & 0xff, self.status[port] >> 8, self.change[port], 0))[:length]
         if request == SET_FEATURE and value == PORT_POWER:
             self.status[port] |= STATUS_POWER
@@ -224,6 +239,9 @@ class Hub(Device):
             if device:
                 device.address = None
         elif request == CLEAR_FEATURE and C_PORT_CONNECTION <= value < C_PORT_CONNECTION + 5:
+            if value == C_PORT_CONNECTION and index in self.reconnect_on_clear and not device:
+                self.ports[port] = self.reconnect_on_clear.pop(index)
+                self.connect(port)
             self.change[port] &= ~(1 << (value - C_PORT_CONNECTION))
             if value == C_PORT_CONNECTION and self.bounces[port]:
                 self.bounces[port] -= 1

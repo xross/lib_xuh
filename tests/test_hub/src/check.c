@@ -99,7 +99,20 @@ void check_hub(chanend c_out[2], chanend c_in[3])
      * that the hub does not report */
     expect("port 5, device leaves", XUH_Hub_EnumeratePort(&hub, 5, &extra, &none),
            XUH_ERR_DISCONNECTED);
-    port_status("port 5 after its device left", 5, XUH_HUB_PORT_POWER, 0);
+    /* The driver leaves the connection report, so that the hub reports the
+     * port: the next call clears it, and finds that no device came back */
+    port_status("port 5 after its device left", 5, XUH_HUB_PORT_POWER, XUH_HUB_CHANGE_CONNECTION);
+    expect("port 5, with no device", XUH_Hub_EnumeratePort(&hub, 5, &extra, &none),
+           XUH_ERR_DISCONNECTED);
+    port_status("port 5 after the second call", 5, XUH_HUB_PORT_POWER, 0);
+    /* The device gives no answer, and the connection of the port changes
+     * during that try: the driver does not reset the port again, and leaves
+     * the report */
+    expect("port 6, connection not stable", XUH_Hub_EnumeratePort(&hub, 6, &extra, &none),
+           XUH_ERR_DISCONNECTED);
+    port_status("port 6 after the change", 6,
+                XUH_HUB_PORT_POWER | XUH_HUB_PORT_CONNECTION | XUH_HUB_PORT_HIGH_SPEED,
+                XUH_HUB_CHANGE_CONNECTION);
     /* No answer at each try: the driver gives up and disables the port */
     expect("port 6, no answer", XUH_Hub_EnumeratePort(&hub, 6, &extra, &none), XUH_ERR_TIMEOUT);
     port_status("port 6 after the tries", 6,
@@ -108,8 +121,20 @@ void check_hub(chanend c_out[2], chanend c_in[3])
     expect("open a device that is not a hub", XUH_Hub_Open(&not_a_hub, &child[0], &device[0]),
            XUH_ERR_UNSUPPORTED);
 
-    /* The enumeration cleared the change bits: the hub has nothing to report */
-    expect("no change", XUH_Hub_WaitForChange(&hub, 2 * MS, &ports), XUH_ERR_TIMEOUT);
+    /* The enumeration cleared the change bits: the hub has nothing to
+     * report. But its status change endpoint can have given a report while
+     * port 5 or port 6 had its connection report: such a report is older
+     * than the calls that cleared those. */
+    {
+        XUH_Status report = XUH_Hub_WaitForChange(&hub, 2 * MS, &ports);
+        if (report == XUH_OK)
+        {
+            expect("ports of the old report", (int)(ports & ~0x60u), 0);
+            port_status("port 5 after the old report", 5, XUH_HUB_PORT_POWER, 0);
+            report = XUH_Hub_WaitForChange(&hub, 2 * MS, &ports);
+        }
+        expect("no change", report, XUH_ERR_TIMEOUT);
+    }
     pattern_in(&child[0], "control IN from port 1", 0x20, 20);
     pattern_in(&child[3], "control IN from port 4", 0x30, 20);
     pattern_in(&host, "control IN from the hub", 0x10, 20);
@@ -122,9 +147,15 @@ void check_hub(chanend c_out[2], chanend c_in[3])
     expect("change after the removal", XUH_Hub_WaitForChange(&hub, 20 * MS, &ports), XUH_OK);
     expect("port with the removal", (int)ports, 0x10);
     port_status("port 4 with no device", 4, XUH_HUB_PORT_POWER, XUH_HUB_CHANGE_CONNECTION);
-    expect("clear the change", XUH_Hub_ClearPortChanges(&hub, 4, XUH_HUB_CHANGE_CONNECTION), XUH_OK);
-    port_status("port 4 after the clear", 4, XUH_HUB_PORT_POWER, 0);
+    /* The device comes back just before the driver clears that report, so
+     * the hub has no report of the new connection. The driver reads the
+     * status again after the clear, finds the device, and gives it the time
+     * of a new connection. */
+    expect("port 4, device back", XUH_Hub_EnumeratePort(&hub, 4, &child[3], &device[3]), XUH_OK);
+    expect("new address of the device on port 4", device[3].address, XUH_DEVICE_ADDRESS + 3);
+    expect("device back on port 4", device[3].vendorId, 0x3333);
     expect("no change after the clear", XUH_Hub_WaitForChange(&hub, 2 * MS, &ports), XUH_ERR_TIMEOUT);
+    pattern_in(&child[3], "control IN from port 4 after it came back", 0x38, 8);
     pattern_in(&child[0], "control IN from port 1 after the removal", 0x28, 8);
 
     /* The peer puts a device on port 2. Its connection changes again at
