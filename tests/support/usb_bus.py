@@ -41,7 +41,7 @@ STATUS_CONNECTION, STATUS_ENABLE, STATUS_RESET = 0x0001, 0x0002, 0x0010
 STATUS_POWER, STATUS_LOW_SPEED, STATUS_HIGH_SPEED = 0x0100, 0x0200, 0x0400
 CHANGE_CONNECTION, CHANGE_RESET = 0x0001, 0x0010
 
-SPLIT, NYET = 0x78, 0x96
+SPLIT, NYET, MDATA = 0x78, 0x96, 0x0f
 
 
 def device_descriptor(vendor, product, device_class=0, protocol=0, max_packet_0=64):
@@ -83,6 +83,7 @@ class Device:
         self.refuse = {}        # Endpoint address: transactions to answer NAK first (-1: all)
         self.repeat = {}        # IN endpoint address: times to send the packet before again
         self.last_in = {}       # IN endpoint address: (data PID, payload) of the packet before
+        self.interrupt = {}     # Interrupt IN endpoint number: its interval in frames
         self.stalled = set()    # Endpoint addresses that answer STALL
         self.tt = None          # The Hub whose transaction translator the device is behind
         self.no_halt = set()    # Endpoint addresses for which ClearFeature(ENDPOINT_HALT) gets STALL
@@ -157,7 +158,18 @@ class Hub(Device):
     comes sooner than `transaction_ns` after the start-split: the time that
     the transaction takes on the full-speed side. A complete-split must come
     in a later microframe than the start-split, and than the complete-split
-    before it for the same transaction."""
+    before it for the same transaction.
+
+    For an interrupt IN endpoint the translator gives no handshake to the
+    start-split, which must come in the first microframe of a frame whose
+    number is a multiple of the interval of the endpoint. It has the result
+    for complete-splits two to four microframes later. `periodic` has what it
+    does for the next start-splits, in order: "missed" (it does not see the
+    start-split, and answers NYET to its three complete-splits) or, for a
+    start-split that gets data from the device, "late" (NYET to the first
+    complete-split), a number of bytes (it gives those with the PID MDATA
+    first, and the rest with the next complete-split) or None (it gives the
+    data with the first complete-split, as when the list is empty)."""
 
     def __init__(self, name, descriptor, configuration, ports, power_good=1, leaves_in_reset=(),
                  spares=None, deaf=None, late=()):
@@ -187,6 +199,8 @@ class Hub(Device):
         self.results = {}
         self.transaction_ns = 60_000
         self.slow = 0           # Transactions whose first complete-split gets NYET
+        self.periodic = []
+        self.periodic_starts = 0
         self.busy = 0           # Start-splits to answer NAK first
         self.corrupt = 0        # Data packets of a complete-split to send with a bad CRC first
         self.silent_starts = 0      # Start-splits to give no answer first
@@ -309,6 +323,8 @@ class Bus(HighSpeedDevice):
         self.transfer = None    # The control transfer in progress
         self.done = False
         self.split_gaps = []    # From each SPLIT token to the token after it, in ns
+        self.frame = None       # Frame number of the last SOF
+        self.frame_first = 0    # Number of SOFs up to the first of that frame
 
     def next_token(self):
         for _ in range(self.idle_sofs):
@@ -318,6 +334,8 @@ class Bus(HighSpeedDevice):
             assert len(packet) == 3, f"Malformed SOF: {packet.hex()}"
             frame = packet[1] | ((packet[2] & 7) << 8)
             assert packet[2] >> 3 == crc5(frame), "Incorrect SOF CRC5"
+            if frame != self.frame:
+                self.frame, self.frame_first = frame, len(self.sof_starts)
         raise AssertionError(f"No transaction in {self.idle_sofs} microframes")
 
     def at(self, address):
@@ -407,10 +425,14 @@ class Bus(HighSpeedDevice):
             (device.address == address or (complete and (port, following) in hub.results)), \
             f"Split transaction to port {port} of {hub.name} for address {address}"
         assert not (value >> 15) & 3, f"Speed and end bits of the SPLIT token {packet.hex()}"
-        assert value >> 17 == (2 if endpoint else 0), \
+        periodic = pid == IN and endpoint in device.interrupt
+        assert value >> 17 == (3 if periodic else 2 if endpoint else 0), \
             f"Endpoint type {value >> 17} in the SPLIT token for endpoint {endpoint}"
         key = (port, following)
         microframe = len(self.sof_starts)
+        if periodic:
+            self.split_periodic(hub, device, complete, key, endpoint, microframe)
+            return
         if not complete:
             data = None if pid == IN else self.receive_data(f"start-split to {device.name}")
             if hub.silent_starts:
@@ -454,6 +476,43 @@ class Bus(HighSpeedDevice):
         else:
             self.send(data_packet(*result))     # The host sends no handshake
         del hub.results[key]
+
+    def split_periodic(self, hub, device, complete, key, endpoint, microframe):
+        """A split transaction of an interrupt IN endpoint"""
+        if not complete:
+            interval = device.interrupt[endpoint]
+            assert microframe == self.frame_first and self.frame % interval == 0, \
+                f"Start-split to {device.name} in microframe {microframe - self.frame_first} of frame " \
+                f"{self.frame}, with an interval of {interval}"
+            assert key not in hub.results, f"Start-split to {device.name} with a result not collected"
+            hub.periodic_starts += 1
+            if hub.periodic[:1] == ["missed"]:
+                hub.periodic.pop(0)
+                answers = [NYET] * 3
+            else:
+                result = self.transact(device, IN, endpoint, None)
+                answers = [result]
+                if isinstance(result, tuple) and hub.periodic:
+                    what = hub.periodic.pop(0)
+                    if what == "late":
+                        answers = [NYET, result]
+                    elif what:
+                        answers = [(MDATA, result[1][:what]), (result[0], result[1][what:])]
+            hub.results[key] = [answers, microframe, microframe]
+            return                              # No handshake
+        assert key in hub.results, f"Complete-split to {device.name} with no start-split"
+        answers, started, last = hub.results[key]
+        assert 2 <= microframe - started <= 4 and microframe > last, \
+            f"Complete-split to {device.name} {microframe - started} microframes after the start-split"
+        hub.results[key][2] = microframe
+        answer = answers.pop(0)
+        if isinstance(answer, tuple):
+            self.send(data_packet(*answer))     # The host sends no handshake
+        else:
+            hub.nyets += answer == NYET
+            self.handshake(answer)
+        if not answers:
+            del hub.results[key]
 
     # One transaction with a device, without the bus. `data` is the (PID,
     # payload) of an OUT or SETUP. The result is a handshake PID, or the

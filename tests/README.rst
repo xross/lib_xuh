@@ -174,6 +174,15 @@ the device sends a second time, which the host must drop with no handshake
 before it gets the next packet with a new start-split. The peer also checks that
 each complete-split comes in a later microframe than the split before it.
 
+``test_split_interrupt`` reads an interrupt IN endpoint of the full-speed
+device with split transactions. The peer checks that each start-split is in
+the first microframe of a frame at the interval of the endpoint, and each
+complete-split two to four microframes after it. The test has data in one
+part and in two parts (which the hub gives with the PID MDATA first), a result
+that the hub has late, a start-split that the hub does not see, frames with
+no data, intervals of 1 and 4 frames, a cancelled transfer and a STALL, with
+control transfers to the same device meanwhile.
+
 ``test_slots`` runs at both speeds. The peer refuses every packet of a transfer
 on one slot, and checks that transfers on the last OUT and IN slots still get
 their turn. It checks the reset recovery period (shortened to 1 ms in this

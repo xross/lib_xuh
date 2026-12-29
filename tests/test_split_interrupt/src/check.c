@@ -1,0 +1,163 @@
+/* Split transactions to an interrupt IN endpoint of a full-speed device
+ * behind a high-speed hub. The device peer in tests/test_split_interrupt.py
+ * has the hub at address 3, the full-speed device at address 9 on port 2 of
+ * the hub, and a high-speed device at address 5. */
+#include <stdint.h>
+#include <stdlib.h>
+#include <print.h>
+#include <xccompat.h>
+#include <xcore/hwtimer.h>
+
+#include "xuh.h"
+
+#define HUB 3
+#define HUB_PORT 2
+#define FULL_SPEED_DEVICE 9
+#define HIGH_SPEED_DEVICE 5
+
+/* Vendor requests of the peer: see tests/support/usb_bus.py */
+#define VENDOR_IN 0xc0
+#define VENDOR_OUT 0x40
+#define REQUEST_PATTERN 1
+#define REQUEST_QUEUE 4
+#define REQUEST_MODEL 6
+#define REQUEST_DONE 0xff
+
+/* REQUEST_MODEL values of this test: see control_complete() in the peer */
+#define MODEL_INTERVAL_4 4
+#define MODEL_STALL 0x100
+
+#define MS 100000u /* Reference clock ticks */
+
+static uint8_t buffer[72] __attribute__((aligned(4)));
+static uint8_t data[72] __attribute__((aligned(4)));
+static hwtimer_t delay_timer;
+
+static void expect(const char *what, int actual, int expected)
+{
+    if (actual == expected) return;
+    printstr("FAIL: ");
+    printstr(what);
+    printstr(" returned ");
+    printint(actual);
+    printstr(", expected ");
+    printintln(expected);
+    _Exit(1);
+}
+
+static void setup(XUH_Ep out, const char *what, unsigned type, unsigned request, unsigned value,
+                  unsigned length)
+{
+    const uint8_t packet[8] = {(uint8_t)type, (uint8_t)request, (uint8_t)value, (uint8_t)(value >> 8),
+                               0, 0, (uint8_t)length, 0};
+    for (unsigned i = 0; i < 8; i++) buffer[i] = packet[i];
+    expect(what, XUH_SetupTransfer(out, buffer), 0);
+}
+
+/* A control request with no data */
+static void request(XUH_Ep out, XUH_Ep in, const char *what, unsigned code, unsigned value)
+{
+    setup(out, what, VENDOR_OUT, code, value, 0);
+    expect(what, XUH_InTransfer(in, buffer), 0);
+}
+
+/* Give the peer a packet of `length` bytes, which count up from `seed`, for
+ * its interrupt endpoint */
+static void queue(XUH_Ep out, XUH_Ep in, unsigned seed, unsigned length)
+{
+    setup(out, "queue a packet", VENDOR_OUT, REQUEST_QUEUE, 1, length);
+    for (unsigned i = 0; i < length; i++) buffer[i] = (uint8_t)(seed + i);
+    expect("queue a packet", XUH_OutTransfer(out, buffer, length), 0);
+    expect("queue a packet", XUH_InTransfer(in, buffer), 0);
+}
+
+static void check_data(const char *what, int result, unsigned length, unsigned seed)
+{
+    expect(what, result, (int)length);
+    for (unsigned i = 0; i < length; i++)
+        if (data[i] != (uint8_t)(seed + i)) expect(what, data[i], (uint8_t)(seed + i));
+}
+
+static int collect(XUH_Ep ep)
+{
+    int result;
+    do {
+        result = XUH_PollTransfer(ep);
+    } while (result == XUH_XFER_PENDING);
+    return result;
+}
+
+void check_split_interrupt(chanend c_out[2], chanend c_in[3])
+{
+    /* Initialise every peer in the order the manager publishes its handles. */
+    XUH_Ep default_out = XUH_InitEp(c_out[0]);
+    XUH_Ep control_out = XUH_InitEp(c_out[1]);
+    XUH_Ep default_in = XUH_InitEp(c_in[0]);
+    XUH_Ep control_in = XUH_InitEp(c_in[1]);
+    XUH_Ep interrupt = XUH_InitEp(c_in[2]);
+    delay_timer = hwtimer_alloc();
+
+    /* The bus speed is known when a transfer has completed */
+    XUH_SetDeviceAddress(HIGH_SPEED_DEVICE);
+    setup(default_out, "first request", VENDOR_IN, REQUEST_PATTERN, 0x10, 4);
+    expect("first request", XUH_InTransfer(default_in, buffer), 4);
+    expect("first request", XUH_OutTransfer(default_out, buffer, 0), 0);
+
+    expect("bind control OUT", XUH_BindSlot(control_out, FULL_SPEED_DEVICE, 0x00), 0);
+    expect("bind control IN", XUH_BindSlot(control_in, FULL_SPEED_DEVICE, 0x80), 0);
+    expect("bind interrupt", XUH_BindSlot(interrupt, FULL_SPEED_DEVICE, 0x81), 0);
+    expect("split control OUT", XUH_ConfigureSplit(control_out, HUB, HUB_PORT), 0);
+    expect("split control IN", XUH_ConfigureSplit(control_in, HUB, HUB_PORT), 0);
+    expect("split interrupt", XUH_ConfigureSplit(interrupt, HUB, HUB_PORT), 0);
+    expect("interval 0", XUH_ConfigureInterruptEndpoint(interrupt, 0), -1);
+    expect("interval 256", XUH_ConfigureInterruptEndpoint(interrupt, 256), -1);
+    expect("interval of 1 frame", XUH_ConfigureInterruptEndpoint(interrupt, 1), 0);
+    expect("split of a slot with an interval", XUH_ConfigureSplit(interrupt, HUB, HUB_PORT), -1);
+
+    /* The peer has five packets. The hub gives the second and the third in
+     * two parts (5 + 8 and 8 + 3 bytes), has the fourth late, and does not
+     * see the first start-split for the fifth. */
+    check_data("interrupt IN", XUH_InTransfer(interrupt, data), 5, 0x10);
+    check_data("interrupt IN in two parts, 5 + 8", XUH_InTransfer(interrupt, data), 13, 0x20);
+    check_data("interrupt IN in two parts, 8 + 3", XUH_InTransfer(interrupt, data), 11, 0x30);
+    check_data("interrupt IN, late", XUH_InTransfer(interrupt, data), 4, 0x40);
+    check_data("interrupt IN after a start-split that the hub did not see",
+               XUH_InTransfer(interrupt, data), 6, 0x50);
+
+    /* No data for some frames, with control transfers to the same device
+     * meanwhile. Then the peer gets a packet. */
+    expect("submit", XUH_SubmitIn(interrupt, data), 0);
+    hwtimer_delay(delay_timer, 3 * MS);
+    expect("no data yet", XUH_PollTransfer(interrupt), XUH_XFER_PENDING);
+    queue(control_out, control_in, 0x60, 7);
+    check_data("interrupt IN after frames with no data", collect(interrupt), 7, 0x60);
+
+    /* An interval of 4 frames. The peer checks the frame of each start-split. */
+    request(default_out, default_in, "interval of 4 for the peer", REQUEST_MODEL, MODEL_INTERVAL_4);
+    expect("bind again", XUH_BindSlot(interrupt, FULL_SPEED_DEVICE, 0x81), 0);
+    expect("split again", XUH_ConfigureSplit(interrupt, HUB, HUB_PORT), 0);
+    expect("interval of 4 frames", XUH_ConfigureInterruptEndpoint(interrupt, 4), 0);
+    expect("submit with an interval of 4", XUH_SubmitIn(interrupt, data), 0);
+    hwtimer_delay(delay_timer, 10 * MS);
+    expect("no data yet with an interval of 4", XUH_PollTransfer(interrupt), XUH_XFER_PENDING);
+    queue(control_out, control_in, 0x70, 3);
+    check_data("interrupt IN with an interval of 4", collect(interrupt), 3, 0x70);
+
+    /* Cancel a transfer that has no data, in the middle of a frame */
+    expect("submit to cancel", XUH_SubmitIn(interrupt, data), 0);
+    hwtimer_delay(delay_timer, 5 * MS + 6000);
+    unsigned start = get_reference_time();
+    expect("cancel", XUH_CancelTransfer(interrupt), 0);
+    expect("cancelled interrupt IN", collect(interrupt), XUH_XFER_ERR_CANCELLED);
+    if (get_reference_time() - start > MS) expect("ticks to cancel", (int)(get_reference_time() - start), MS);
+    queue(control_out, control_in, 0x78, 2);
+    check_data("interrupt IN after a cancel", XUH_InTransfer(interrupt, data), 2, 0x78);
+
+    request(default_out, default_in, "STALL for the peer", REQUEST_MODEL, MODEL_STALL);
+    expect("interrupt IN with STALL", XUH_InTransfer(interrupt, data), XUH_XFER_ERR_STALL);
+
+    request(default_out, default_in, "end of the test", REQUEST_DONE, 0);
+    hwtimer_free(delay_timer);
+    printstrln("PASS: interrupt split transactions");
+    _Exit(0);
+}

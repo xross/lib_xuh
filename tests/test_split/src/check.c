@@ -143,7 +143,7 @@ void check_split(chanend c_out[4], chanend c_in[4])
            XUH_ConfigureSplit(split_control_in, HUB, HUB_PORT) |
            XUH_ConfigureSplit(split_out, HUB, HUB_PORT) | XUH_ConfigureSplit(split_in, HUB, HUB_PORT) |
            XUH_ConfigureSplit(refused_in, HUB, HUB_PORT), 0);
-    expect("interval of a split slot", XUH_ConfigureInterruptEndpoint(split_in, 4), -1);
+    expect("interval of a split OUT slot", XUH_ConfigureInterruptEndpoint(split_out, 4), -1);
     expect("ISO on a split slot", XUH_ConfigureIsoEndpoint(split_in, 64, 1), -1);
 
     /* Control transfers, with control packets of 8 bytes. The hub refuses
