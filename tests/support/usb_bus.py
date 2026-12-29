@@ -74,6 +74,7 @@ class Device:
         self.toggles = {}       # Endpoint address: next data PID
         self.no_halt = set()    # Endpoint addresses for which ClearFeature(ENDPOINT_HALT) gets STALL
         self.new_address = None
+        self.deaf = False       # The device gives no answer
 
     def in_data(self, endpoint):
         """The next packet of an IN endpoint, or None for NAK"""
@@ -116,15 +117,18 @@ class Hub(Device):
     port, and `spares` a Device for a port number, which REQUEST_PLUG puts on
     that port. `bounces` has, for each port, the number of times that the
     connection of a new device changes again just after its report is
-    cleared. Endpoint 1 is the status change endpoint. The first read of the
+    cleared. `deaf` has, for a port number, the number of port resets after
+    which the device gives no answer (-1: all). Endpoint 1 is the status
+    change endpoint. The first read of the
     port status after a port reset shows the reset in progress, and the
     second shows it complete. A device that is not high speed gets no address:
     the model has no split transactions."""
 
     def __init__(self, name, descriptor, configuration, ports, power_good=1, leaves_in_reset=(),
-                 spares=None):
+                 spares=None, deaf=None):
         super().__init__(name, descriptor, configuration, address=0)
         self.ports = list(ports)
+        self.deaf_resets = dict(deaf or {})     # Port number: resets after which its device is deaf
         self.spares = dict(spares or {})
         self.bounces = [0] * len(ports)
         self.leaves_in_reset = leaves_in_reset  # Port numbers whose device leaves during the reset
@@ -170,6 +174,9 @@ class Hub(Device):
                     self.status[port] = STATUS_POWER | STATUS_CONNECTION | STATUS_ENABLE | speed
                     self.change[port] |= CHANGE_RESET
                     device.address = 0 if device.speed == "high" else None
+                    left = self.deaf_resets.get(index, 0)
+                    device.deaf = left != 0
+                    self.deaf_resets[index] = left - (left > 0)
             return bytes((self.status[port] & 0xff, self.status[port] >> 8, self.change[port], 0))[:length]
         if request == SET_FEATURE and value == PORT_POWER:
             self.status[port] |= STATUS_POWER
@@ -244,6 +251,10 @@ class Bus(HighSpeedDevice):
             assert pid in (SETUP, IN, OUT) and packet == token(pid, address, endpoint), \
                 f"Malformed token {packet.hex()}"
             device = self.at(address)
+            if device.deaf:
+                if pid != IN:
+                    self.receive(timeout_us=10)     # Its data packet
+                continue
             if endpoint == 0:
                 self.control_token(device, pid)
             else:
