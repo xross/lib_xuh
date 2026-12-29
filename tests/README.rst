@@ -185,7 +185,12 @@ control transfers to the same device meanwhile. The two parts have lengths
 that end at a word boundary and lengths that do not. In the simulator the
 I/O loop always takes the event of the last word of a packet before the event
 of the end of the packet, so the other order, which hardware can have, is not
-tested here.
+tested here. The test also gives the
+slots no turn for one, three and four microframes after a start-split, as
+when other slots fill the bus: it changes the time that the scheduler keeps
+free in each tick. The peer checks that the complete-splits are still two to
+four microframes after the start-split, and the test checks that the transfer
+ends with ``XUH_XFER_ERR_MISSED`` when there was no turn in all of them.
 
 ``test_slots`` runs at both speeds. The peer refuses every packet of a transfer
 on one slot, and checks that transfers on the last OUT and IN slots still get

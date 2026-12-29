@@ -938,16 +938,30 @@ XUH_SplitInComplete:
     sub         r6, r6, 4               // XUH_InWord stores after counting
     bu          XUH_InToken
 
-/* Interrupt IN. r10: state, r8: service period, and as for XUH_SplitIn. */
+/* Interrupt IN. r10: state, r8: service period, and as for XUH_SplitIn.
+ *
+ * The state of such a slot is sofCounter at its start-split, with bit 31
+ * set so that it is not 0. The hub has the result only in the ticks 2 to 4
+ * after the start-split. So the tick decides what a turn of the slot does,
+ * not the number of its turns: a slot gets no turn in a tick that the other
+ * slots fill. SPLIT_TICKS gives the ticks since the start-split. */
+#define SPLIT_TICKS(ticks, state) \
+    ldw         ticks, dp[sofCounter] ; \
+    sub         ticks, ticks, state ; \
+    shl         ticks, ticks, 1 ; \
+    shr         ticks, ticks, 1
+
 XUH_SplitInPeriodic:
     bt          r10, XUH_SplitInPeriodicNext
     ldw         r7, dp[sofCounter]      // Start only in a tick that is a multiple of the period
-    sub         r7, r7, 1
+    sub         r10, r7, 1
     sub         r8, r8, 1
-    and         r7, r7, r8
-    bt          r7, XUH_Pending         // The slot sleeps until that tick
-    stw         r7, r11[11]             // r7 is 0: no first part of the data
-    ldc         r7, 1
+    and         r10, r10, r8
+    bt          r10, XUH_Pending        // The slot sleeps until that tick
+    stw         r10, r11[11]            // r10 is 0: no first part of the data
+    ldc         r8, 1
+    bitrev      r8, r8
+    or          r7, r7, r8
     stw         r7, r11[10]
     SPLIT_TOKEN(XUH_SplitInPeriodicGap)
     ldw         r11, r4[3]
@@ -955,17 +969,26 @@ XUH_SplitInPeriodic:
     syncr       res[r1]
     bu          XUH_Defer
 XUH_SplitInPeriodicNext:
-    eq          r7, r10, 1
-    bf          r7, XUH_SplitInPeriodicComplete
-    ldc         r7, 2                   // The tick after the start-split: nothing
-    stw         r7, r11[10]
-    bu          XUH_Defer
+    SPLIT_TICKS(r7, r10)
+    ldc         r8, 2
+    lsu         r8, r7, r8
+    bt          r8, XUH_Defer           // The tick after the start-split: nothing
+    ldc         r8, 4
+    lsu         r8, r8, r7
+    bt          r8, XUH_SplitInPeriodicLate
 XUH_SplitInPeriodicComplete:
     ldw         r7, r11[11]             // After a first part, receive at the next word boundary
     add         r7, r7, 3
     shr         r7, r7, 2
     ldaw        r6, r6[r7]
     bu          XUH_SplitInComplete
+/* No turn in the three ticks of the complete-splits. The hub does not keep
+ * the result, and the device has its handshake from the hub: data can be
+ * lost, and the data toggles can be different. That is an error. r9 is 0. */
+XUH_SplitInPeriodicLate:
+    stw         r9, r11[10]
+    sub         r9, r9, -XFER_MISSED
+    bu          XUH_Complete
 
 /* End of the hub's handshake to a start-split, or to the complete-split of
  * an OUT or SETUP */
@@ -1045,21 +1068,23 @@ XUH_InSplitAdvance:
 
 /* The first part of the data of an interrupt IN, with the PID MDATA: the
  * next complete-split has the rest. There is only one first part, and no
- * complete-split after the third. */
+ * complete-split after tick 4. */
 XUH_InSplitPartial:
     shl         r9, r9, 2
     shr         r11, r11, 3
     add         r9, r9, r11
     sub         r9, r9, 2
     ldaw        r10, r4[11]
+    ldw         r6, r10[6]              // Service period (word 17)
+    bf          r6, XUH_InProtocol      // Not an interrupt slot
     ldw         r6, r10[11]
     bt          r6, XUH_InProtocol
     ldw         r6, r10[10]
-    eq          r3, r6, 4
-    bt          r3, XUH_InProtocol
+    SPLIT_TICKS(r3, r6)
+    ldc         r6, 4
+    lsu         r3, r3, r6
+    bf          r3, XUH_InProtocol
     stw         r9, r10[11]
-    add         r6, r6, 1
-    stw         r6, r10[10]
     bu          XUH_Defer
 
 /* NAK to an IN. In a complete-split it is the answer of the device: start
@@ -1086,15 +1111,14 @@ XUH_InNyet:
     eq          r6, r6, r7
     bf          r6, XUH_InProtocol
 /* r10: word 11 of the slot, r3: state. Make the complete-split again in the
- * next tick. An interrupt slot has three of them. After the last one it
- * starts again in its next period, as after a NAK. */
+ * next tick. An interrupt slot has them up to tick 4 after its start-split.
+ * After that it starts again in its next period, as after a NAK. */
 XUH_InSplitAgain:
     ldw         r6, r10[6]              // Service period (word 17)
     bf          r6, XUH_Defer
-    add         r3, r3, 1
-    stw         r3, r10[10]
-    ldc         r6, 5
-    lsu         r6, r3, r6
+    SPLIT_TICKS(r6, r3)
+    ldc         r3, 4
+    lsu         r6, r6, r3
     bt          r6, XUH_Defer
     bu          XUH_InNak
 

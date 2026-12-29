@@ -167,9 +167,10 @@ class Hub(Device):
     does for the next start-splits, in order: "missed" (it does not see the
     start-split, and answers NYET to its three complete-splits) or, for a
     start-split that gets data from the device, "late" (NYET to the first
-    complete-split), a number of bytes (it gives those with the PID MDATA
-    first, and the rest with the next complete-split) or None (it gives the
-    data with the first complete-split, as when the list is empty)."""
+    complete-split), "last" (NYET to the first two), a number of bytes (it
+    gives those with the PID MDATA first, and the rest with the next
+    complete-split) or None (it gives the data with the first complete-split,
+    as when the list is empty)."""
 
     def __init__(self, name, descriptor, configuration, ports, power_good=1, leaves_in_reset=(),
                  spares=None, deaf=None, late=()):
@@ -496,6 +497,8 @@ class Bus(HighSpeedDevice):
                     what = hub.periodic.pop(0)
                     if what == "late":
                         answers = [NYET, result]
+                    elif what == "last":
+                        answers = [NYET, NYET, result]
                     elif what:
                         answers = [(MDATA, result[1][:what]), (result[0], result[1][what:])]
             hub.results[key] = [answers, microframe, microframe]

@@ -540,6 +540,13 @@ An interrupt IN endpoint has other split transactions. Call
 * The host makes up to three complete-splits, two to four microframes after
   the start-split. When the device had no data, the host starts again at the
   next interval.
+* The microframe counter decides when the complete-splits are made, not the
+  number of turns that the slot had. If the other slots fill the bus so that
+  the slot gets no turn in all three of those microframes, the transfer ends
+  with ``XUH_XFER_ERR_MISSED``. The hub does not keep the result, so a packet
+  from the device can be lost, and the data toggles of the host and the
+  device can be different. Bind the slot again and clear the halt condition
+  of the endpoint to recover.
 * The hub can give the data in two parts. The transfer then completes with
   the whole packet. For this, the buffer must hold the maximum packet size of
   the endpoint plus 8 bytes.

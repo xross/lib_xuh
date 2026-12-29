@@ -33,6 +33,10 @@ static uint8_t buffer[72] __attribute__((aligned(4)));
 static uint8_t data[72] __attribute__((aligned(4)));
 static hwtimer_t delay_timer;
 
+/* Of the I/O loop: the number of SOFs, and the time that the scheduler keeps
+ * free at the end of each tick */
+extern unsigned sofCounter, xuh_scanExtraTicks;
+
 static void expect(const char *what, int actual, int expected)
 {
     if (actual == expected) return;
@@ -87,6 +91,40 @@ static int collect(XUH_Ep ep)
     return result;
 }
 
+/* The tick of the I/O loop. Microframe 0 of a frame is a multiple of 8. */
+static unsigned tick(void)
+{
+    return *(volatile unsigned *)&sofCounter - 1;
+}
+
+/* Submit a transfer to the interrupt slot, which has an interval of 1 frame,
+ * and give no slot a turn in the `ticks` ticks after the one with the
+ * start-split: as when other slots fill those ticks. The scheduler starts
+ * no transaction when less time than xuh_scanExtraTicks is left in the tick. */
+static void submit_and_starve(XUH_Ep ep, unsigned ticks)
+{
+    volatile unsigned *extra = &xuh_scanExtraTicks;
+    unsigned normal = *extra, start;
+
+    /* Submit in the middle of a frame: the start-split is at the start of
+     * the next one */
+    while ((tick() & 7) != 2)
+    {
+    }
+    expect("submit", XUH_SubmitIn(ep, data), 0);
+    while ((tick() & 7) != 0)
+    {
+    }
+    start = tick();
+    hwtimer_delay(delay_timer, 6000); /* 60 us: the start-split is on the bus */
+    *extra = normal + MS;
+    while (tick() != start + ticks)
+    {
+    }
+    hwtimer_delay(delay_timer, 6000); /* The scheduler has refused this tick */
+    *extra = normal;
+}
+
 void check_split_interrupt(chanend c_out[2], chanend c_in[3])
 {
     /* Initialise every peer in the order the manager publishes its handles. */
@@ -130,6 +168,17 @@ void check_split_interrupt(chanend c_out[2], chanend c_in[3])
     check_data("interrupt IN in two parts, 2 + 7", XUH_InTransfer(interrupt, data), 9, 0xa0);
     check_data("interrupt IN in two parts, 6 + 10", XUH_InTransfer(interrupt, data), 16, 0xb0);
 
+    /* The slot gets no turn in the tick after its start-split. The hub has
+     * the data only for the third complete-split, which must be in tick 4
+     * after the start-split: so the first must be in tick 2. */
+    queue(control_out, control_in, 0x58, 5);
+    submit_and_starve(interrupt, 1);
+    check_data("interrupt IN with no turn in tick 1", collect(interrupt), 5, 0x58);
+    /* No turn in ticks 1 to 3: the one complete-split is in tick 4 */
+    queue(control_out, control_in, 0x5c, 3);
+    submit_and_starve(interrupt, 3);
+    check_data("interrupt IN with no turn in ticks 1 to 3", collect(interrupt), 3, 0x5c);
+
     /* No data for some frames, with control transfers to the same device
      * meanwhile. Then the peer gets a packet. */
     expect("submit", XUH_SubmitIn(interrupt, data), 0);
@@ -137,6 +186,14 @@ void check_split_interrupt(chanend c_out[2], chanend c_in[3])
     expect("no data yet", XUH_PollTransfer(interrupt), XUH_XFER_PENDING);
     queue(control_out, control_in, 0x60, 7);
     check_data("interrupt IN after frames with no data", collect(interrupt), 7, 0x60);
+
+    /* No turn in ticks 1 to 4, which are all the ticks for the
+     * complete-splits. The hub does not keep the result after them, so the
+     * packet is lost: an error. The peer checks that there was no
+     * complete-split. */
+    queue(control_out, control_in, 0x68, 4);
+    submit_and_starve(interrupt, 4);
+    expect("interrupt IN with no turn in ticks 1 to 4", collect(interrupt), XUH_XFER_ERR_MISSED);
 
     /* An interval of 4 frames. The peer checks the frame of each start-split. */
     request(default_out, default_in, "interval of 4 for the peer", REQUEST_MODEL, MODEL_INTERVAL_4);

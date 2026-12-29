@@ -37,7 +37,8 @@ unsigned XUH_GetDeviceSpeed(void);
 #define XUH_XFER_ERR_BUSY     (-7) /* Slot has a transfer or an unread result */
 #define XUH_XFER_ERR_INVALID  (-8) /* Invalid slot, buffer or operation */
 #define XUH_XFER_PENDING      (-9) /* Poll again; the transfer is still active */
-#define XUH_XFER_ERR_MISSED  (-10) /* ISO deadline passed; no token sent */
+#define XUH_XFER_ERR_MISSED  (-10) /* ISO deadline passed; no token sent. Or the time to get the
+                                    * result of an interrupt split transaction from the hub passed */
 #define XUH_XFER_ERR_CANCELLED (-11) /* Ended by XUH_CancelTransfer(); no data moved */
 
 XUH_Ep XUH_InitEp(chanend c);
@@ -95,7 +96,9 @@ int XUH_ConfigureSplit(XUH_Ep ep, unsigned hubAddress, unsigned hubPort);
  * that of a full-speed device: bInterval is in frames, and the slot must be
  * an IN slot. Each transfer, also a new one, is then tried only at the start
  * of a frame whose number is a multiple of the interval, and its result
- * comes two to four microframes later.
+ * comes two to four microframes later. If the other slots give the slot no
+ * turn in all of those microframes, the transfer ends with
+ * XUH_XFER_ERR_MISSED: a packet from the device can then be lost.
  * Returns 0, or -1 for an invalid slot or interval, an ISO slot, an OUT slot
  * with split transactions, or a device whose speed is not yet known. */
 int XUH_ConfigureInterruptEndpoint(XUH_Ep ep, unsigned interval);

@@ -16,6 +16,9 @@ def pattern(length, seed):
     return bytes((seed + i) & 0xff for i in range(length))
 
 
+LOST = pattern(4, 0x68)     # The packet that the host does not get: see check.c
+
+
 class InterruptBus(Bus):
     """A hub with a full-speed device on port 2, which has an interrupt IN
     endpoint with an interval of 1 frame, and a high-speed device. All have
@@ -40,7 +43,10 @@ class InterruptBus(Bus):
         # It does not see the first start-split for the fifth one. The last
         # four are in two parts, with a part that ends at a word boundary
         # when its CRC is included: 5 + 2, 5 + 6, 2 + 7 and 6 + 10 bytes.
-        self.hub.periodic = [None, 5, 8, "late", "missed", None, 5, 5, 2, 6]
+        # Then come the packets that the host queues: the first is for a
+        # host that makes its first complete-split as soon as it can, and
+        # gets the data only with the third.
+        self.hub.periodic = [None, 5, 8, "late", "missed", None, 5, 5, 2, 6, "last"]
         self.starts_before = 0
         super().__init__(clock, [self.hub, self.full, self.high])
 
@@ -48,6 +54,12 @@ class InterruptBus(Bus):
         if request[:2] != (VENDOR_OUT, REQUEST_MODEL):
             return
         if request[2] == MODEL_INTERVAL_4:
+            # The host had no turn in the microframes of the complete-splits
+            # for the last packet, so the hub still has that result. A hub
+            # does not keep it.
+            lost = [answers for answers, started, last in self.hub.results.values()]
+            assert len(lost) == 1 and lost[0][0][1] == LOST, f"Results in the hub: {lost}"
+            self.hub.results.clear()
             # The host binds the slot again, which starts with DATA0
             self.full.interrupt[1] = 4
             self.full.toggles[0x81] = DATA0
