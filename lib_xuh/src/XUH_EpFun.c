@@ -1,3 +1,7 @@
+#include <xcore/chanend.h>
+#include <xcore/hwtimer.h>
+#include <xcore/select.h>
+
 #include "xuh.h"
 #include "xuh_ep_info.h"
 
@@ -175,6 +179,127 @@ int XUH_InTransfer(XUH_Ep ep, unsigned char buffer[])
     int status = submit(info, buffer, 0, 1, 0, XUH_SLOT_BLOCKING);
     return status ? status : wait_for_result(info);
 }
+
+/* A timer waits correctly for a time less than 2^31 ticks ahead, so a longer
+ * wait is made in parts of this length. */
+#ifndef XUH_WAIT_PART_TICKS
+#define XUH_WAIT_PART_TICKS 0x40000000u
+#endif
+
+/* The time at which the next part of a wait of `*ticks` from `time` ends.
+ * Takes that part from `*ticks`. */
+static unsigned next_deadline(unsigned time, unsigned *ticks)
+{
+    unsigned part = *ticks < XUH_WAIT_PART_TICKS ? *ticks : XUH_WAIT_PART_TICKS;
+    *ticks -= part;
+    return time + part;
+}
+
+/* A timer for one wait. A tile with none left cannot time the wait: stop
+ * here, as the I/O loop does for its own timer, with the transfer intact. */
+static hwtimer_t wait_timer(void)
+{
+    hwtimer_t timer = hwtimer_alloc();
+    if (!timer) __builtin_trap();
+    return timer;
+}
+
+/* A started IN transfer is a blocking one whose client has not yet waited:
+ * the scheduler signals the slot's channel when it posts the result. */
+static int started(const XUH_ep_info *info)
+{
+    return info && info->is_in && info->state == XUH_SLOT_BLOCKING;
+}
+
+int XUH_InTransfer_Start(XUH_Ep ep, unsigned char buffer[])
+{
+    return submit((XUH_ep_info *)ep, buffer, 0, 1, 0, XUH_SLOT_BLOCKING);
+}
+
+int XUH_InTransfer_Complete(XUH_Ep ep)
+{
+    XUH_ep_info *info = (XUH_ep_info *)ep;
+    return started(info) ? wait_for_result(info) : XUH_XFER_ERR_INVALID;
+}
+
+/* The expansion of SELECT_RES_ORDERED() in XTC Tools 15.3.1 compares an int
+ * with an unsigned. */
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wsign-compare"
+
+int XUH_InTransfer_WaitFor(XUH_Ep ep, unsigned ticks, int *result)
+{
+    XUH_ep_info *info = (XUH_ep_info *)ep;
+    if (!started(info)) {
+        *result = XUH_XFER_ERR_INVALID;
+        return 1;
+    }
+    chanend_t c = (chanend_t)info->ep_client_chanend;
+    hwtimer_t timer = wait_timer();
+    unsigned deadline = hwtimer_get_time(timer);
+    int completed = 0;
+
+    do {
+        deadline = next_deadline(deadline, &ticks);
+        hwtimer_set_trigger_time(timer, deadline);
+        /* In order, so that a result that is there is taken before the timeout */
+        SELECT_RES_ORDERED(CASE_THEN(c, transfer_completed), CASE_THEN(timer, timed_out))
+        {
+        transfer_completed:
+            *result = wait_for_result(info);
+            completed = 1;
+            break;
+        timed_out:
+            break;
+        }
+    } while (!completed && ticks);
+    hwtimer_clear_trigger_time(timer);
+    hwtimer_free(timer);
+    return completed;
+}
+
+int XUH_InTransfer_WaitForEither(XUH_Ep a, XUH_Ep b, unsigned ticks, unsigned *which,
+                                 int *result)
+{
+    XUH_ep_info *info_a = (XUH_ep_info *)a;
+    XUH_ep_info *info_b = (XUH_ep_info *)b;
+    if (!started(info_a) || !started(info_b)) {
+        *which = started(info_a) ? 1 : 0;
+        *result = XUH_XFER_ERR_INVALID;
+        return 1;
+    }
+    chanend_t ca = (chanend_t)info_a->ep_client_chanend;
+    chanend_t cb = (chanend_t)info_b->ep_client_chanend;
+    hwtimer_t timer = wait_timer();
+    unsigned deadline = hwtimer_get_time(timer);
+    int completed = 0;
+
+    do {
+        deadline = next_deadline(deadline, &ticks);
+        hwtimer_set_trigger_time(timer, deadline);
+        SELECT_RES_ORDERED(CASE_THEN(ca, a_completed), CASE_THEN(cb, b_completed),
+                           CASE_THEN(timer, timed_out))
+        {
+        a_completed:
+            *which = 0;
+            *result = wait_for_result(info_a);
+            completed = 1;
+            break;
+        b_completed:
+            *which = 1;
+            *result = wait_for_result(info_b);
+            completed = 1;
+            break;
+        timed_out:
+            break;
+        }
+    } while (!completed && ticks);
+    hwtimer_clear_trigger_time(timer);
+    hwtimer_free(timer);
+    return completed;
+}
+
+#pragma clang diagnostic pop
 
 int XUH_TxTransfer(XUH_Ep ep, unsigned char buffer[], unsigned length, unsigned isSetup)
 {

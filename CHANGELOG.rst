@@ -26,6 +26,10 @@ UNRELEASED
     packets at specified microframes and offsets from SOF. The latest
     offset depends on the payload size
   * ADDED:     XUH_Host_ControlOut(): control transfers with an OUT data stage
+  * ADDED:     XUH_InTransfer_Start(), XUH_InTransfer_Complete(),
+    XUH_InTransfer_WaitFor() and XUH_InTransfer_WaitForEither(): an IN
+    transfer, or the first of two, waited for with a timeout while the
+    thread is suspended
   * ADDED:     XUH_SubmitIn(), XUH_SubmitOut(), XUH_SubmitSetup() and
     XUH_PollTransfer() for one outstanding packet per slot. XUH_GetTransferTick()
     reports the tick of the final transaction

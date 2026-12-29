@@ -227,6 +227,20 @@ successive unsigned tick values to detect gaps across counter wrap. For
 example, a difference of two on a continuously armed interval-1 ISO slot
 indicates a missed microframe. The poll time does not affect the timestamp.
 
+Waiting with a timeout
+----------------------
+
+``XUH_InTransfer()`` waits until the device sends a packet, which for an
+interrupt endpoint may be never. A client that polls does not wait, but it
+keeps its thread running. ``XUH_InTransfer_Start()`` starts the same
+transfer without waiting. ``XUH_InTransfer_Complete()`` then waits for it, or
+``XUH_InTransfer_WaitFor()`` waits for a given number of reference clock
+ticks and reports whether it completed. Both suspend the thread. A
+transfer that has not completed stays active: complete it before starting
+another on the same slot. ``XUH_InTransfer_WaitForEither()`` waits in the same
+way for whichever of two started transfers completes first, and leaves the
+other active. Do not use ``XUH_PollTransfer()`` on these transfers.
+
 High-speed isochronous endpoints
 --------------------------------
 

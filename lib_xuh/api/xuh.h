@@ -110,6 +110,36 @@ unsigned XUH_GetTransferTick(XUH_Ep ep);
  * size plus 4 bytes. ISO packets are never acknowledged or retried. */
 int XUH_InTransfer(XUH_Ep ep, unsigned char buffer[]);
 
+/* XUH_InTransfer() in two parts, for a task that must stop waiting after a
+ * time, such as one that reads an interrupt endpoint. Unlike
+ * XUH_PollTransfer(), the waits below suspend the thread.
+ * Start one transfer on a slot: the result is that of XUH_SubmitIn(). Then
+ * complete it exactly once, with XUH_InTransfer_Complete() or with a
+ * XUH_InTransfer_WaitFor() that returns 1, before starting another on that
+ * slot. A transfer that is not complete stays active: there is no cancel.
+ * Do not use XUH_PollTransfer() on a transfer started this way. */
+int XUH_InTransfer_Start(XUH_Ep ep, unsigned char buffer[]);
+
+/* Wait for the transfer started on `ep`: the result of XUH_InTransfer(), or
+ * XUH_XFER_ERR_INVALID if none was started. */
+int XUH_InTransfer_Complete(XUH_Ep ep);
+
+/* Wait up to `ticks` reference clock ticks (any 32-bit value) for the
+ * transfer started on `ep`. With 0 ticks this does not wait, and still finds
+ * a transfer that has completed. The wait needs one free hardware timer on
+ * the tile, and traps if there is none. Returns 1, with the result of XUH_InTransfer_Complete() in `*result`, if
+ * it completed, or 0 if it is still active. */
+int XUH_InTransfer_WaitFor(XUH_Ep ep, unsigned ticks, REFERENCE_PARAM(int, result));
+
+/* Wait up to `ticks` reference clock ticks for whichever of the transfers
+ * started on `a` and `b` completes first. Returns 1, with 0 (for `a`) or 1
+ * (for `b`) in `*which` and the result of XUH_InTransfer_Complete() in
+ * `*result`, or 0 if both are still active. The other transfer stays
+ * active. If a slot has no transfer started, returns 1 at once with that
+ * slot in `*which` and XUH_XFER_ERR_INVALID. */
+int XUH_InTransfer_WaitForEither(XUH_Ep a, XUH_Ep b, unsigned ticks,
+                                 REFERENCE_PARAM(unsigned, which), REFERENCE_PARAM(int, result));
+
 /* Send one packet. `buffer` must be word aligned and readable in whole
  * words (at least one word, even for a zero-length packet). Return 0, or a
  * negative XUH_XFER_ERR_ code. For ISO, success means transmission has
