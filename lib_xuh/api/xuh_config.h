@@ -51,9 +51,10 @@
 #endif
 
 /* Times of the hub driver, in ticks of the 100 MHz reference clock: for the
- * devices to connect after the port power is good (100 ms), between two
- * reads of the port status during a port reset (10 ms), and for a device to
- * recover after its port reset (20 ms). */
+ * devices to connect after the port power is good, and for a connection to
+ * be stable before its port is reset (100 ms: XUH_Hub_Open() waits it two
+ * times), between two reads of the port status during a port reset (10 ms),
+ * and for a device to recover after its port reset (20 ms). */
 #ifndef XUH_HUB_CONNECT_TICKS
 #define XUH_HUB_CONNECT_TICKS 10000000
 #endif

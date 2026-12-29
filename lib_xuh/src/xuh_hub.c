@@ -105,6 +105,12 @@ XUH_Status XUH_Hub_Open(XUH_Hub *hub, XUH_Host *host, const XUH_Device *device)
         if (status == XUH_OK) status = XUH_Hub_ClearPortChanges(hub, port, change);
         if (status != XUH_OK) return status;
     }
+    /* A device can have connected only a moment before its report was
+     * cleared, and XUH_Hub_EnumeratePort() resets a port with no report at
+     * once. So wait the time again: a connection with no report after it has
+     * then been stable for that time, and one that changed has a report,
+     * which makes XUH_Hub_EnumeratePort() wait for it. */
+    wait_ticks(XUH_HUB_CONNECT_TICKS);
     return XUH_OK;
 }
 

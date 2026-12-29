@@ -63,9 +63,11 @@ typedef struct {
 
 /* Open the hub class interface of an enumerated device: read the hub
  * descriptor, give power to every port, wait until the power is good and
- * the devices have had time to connect (XUH_HUB_CONNECT_TICKS), and clear
- * the change bits of the ports. A connection that the hub reports after
- * this is thus a new device.
+ * the devices have had time to connect (XUH_HUB_CONNECT_TICKS), clear the
+ * change bits of the ports, and wait that time again. A connection that the
+ * hub reports after the clear is thus a new device, or one whose connection
+ * was not stable, and a connection with no report has been stable for that
+ * time.
  * Returns XUH_ERR_UNSUPPORTED, without using the bus, if the device is not a
  * hub, and XUH_ERR_NO_RESOURCE if it has more than XUH_HUB_MAX_PORTS ports.
  * Uses no channel slot. */
