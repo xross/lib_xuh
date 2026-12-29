@@ -124,6 +124,10 @@ void check_host_child(chanend c_out[3], chanend c_in[3])
     expect("release IN of child A", XUH_Host_ReleaseEndpoint(&child_a, a_in), XUH_OK);
     expect("release it again", XUH_Host_ReleaseEndpoint(&child_a, a_in), XUH_ERR_PROTOCOL);
     expect("claim it for child B", XUH_Host_ClaimEndpoint(&child_b, 0x81, &none), XUH_OK);
+    /* Child A kept its handle, which is now that of the slot of child B.
+     * Child B still has the slot after this: it can give it back. */
+    expect("release the slot of child B with the context of child A",
+           XUH_Host_ReleaseEndpoint(&child_a, a_in), XUH_ERR_PROTOCOL);
     expect("give it back", XUH_Host_ReleaseEndpoint(&child_b, none), XUH_OK);
     expect("claim IN of child A again", XUH_Host_ClaimEndpoint(&child_a, 0x82, &a_in), XUH_OK);
     bulk_out(a_out, "OUT to child A", 0x60);
