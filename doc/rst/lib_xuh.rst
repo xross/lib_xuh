@@ -547,6 +547,9 @@ An interrupt IN endpoint has other split transactions. Call
   from the device can be lost, and the data toggles of the host and the
   device can be different. Bind the slot again and clear the halt condition
   of the endpoint to recover.
+* If data from the hub has a bad CRC, the transfer ends with
+  ``XUH_XFER_ERR_CRC``. The hub does not keep the data of an interrupt
+  endpoint for a second try, so the packet is lost. Recover in the same way.
 * The hub can give the data in two parts. The transfer then completes with
   the whole packet. For this, the buffer must hold the maximum packet size of
   the endpoint plus 8 bytes.

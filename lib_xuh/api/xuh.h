@@ -32,7 +32,8 @@ unsigned XUH_GetDeviceSpeed(void);
 #define XUH_XFER_ERR_TIMEOUT  (-2) /* No response from the device */
 #define XUH_XFER_ERR_STALL    (-3) /* The device answered STALL */
 #define XUH_XFER_ERR_PROTOCOL (-4) /* An unexpected packet */
-#define XUH_XFER_ERR_CRC      (-5) /* Corrupt isochronous IN packet */
+#define XUH_XFER_ERR_CRC      (-5) /* Corrupt isochronous IN packet, or corrupt data from the hub in an
+                                    * interrupt split transaction: the packet is lost */
 #define XUH_XFER_ERR_SIZE     (-6) /* Isochronous payload exceeds wMaxPacketSize */
 #define XUH_XFER_ERR_BUSY     (-7) /* Slot has a transfer or an unread result */
 #define XUH_XFER_ERR_INVALID  (-8) /* Invalid slot, buffer or operation */
@@ -98,7 +99,9 @@ int XUH_ConfigureSplit(XUH_Ep ep, unsigned hubAddress, unsigned hubPort);
  * of a frame whose number is a multiple of the interval, and its result
  * comes two to four microframes later. If the other slots give the slot no
  * turn in all of those microframes, the transfer ends with
- * XUH_XFER_ERR_MISSED: a packet from the device can then be lost.
+ * XUH_XFER_ERR_MISSED: a packet from the device can then be lost. If data
+ * from the hub has a bad CRC, the transfer ends with XUH_XFER_ERR_CRC: the
+ * hub does not keep that data, so the packet is lost.
  * Returns 0, or -1 for an invalid slot or interval, an ISO slot, an OUT slot
  * with split transactions, or a device whose speed is not yet known. */
 int XUH_ConfigureInterruptEndpoint(XUH_Ep ep, unsigned interval);

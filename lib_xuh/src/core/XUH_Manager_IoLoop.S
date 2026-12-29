@@ -1110,8 +1110,8 @@ XUH_InNyet:
     ldc         r6, USB_PIDn_NYET
     eq          r6, r6, r7
     bf          r6, XUH_InProtocol
-/* r10: word 11 of the slot, r3: state. Make the complete-split again in the
- * next tick. An interrupt slot has them up to tick 4 after its start-split.
+/* A NYET. r10: word 11 of the slot, r3: state. Make the complete-split again
+ * in the next tick. An interrupt slot has them up to tick 4 after its start-split.
  * After that it starts again in its next period, as after a NAK. */
 XUH_InSplitAgain:
     ldw         r6, r10[6]              // Service period (word 17)
@@ -1122,13 +1122,21 @@ XUH_InSplitAgain:
     bt          r6, XUH_Defer
     bu          XUH_InNak
 
-/* Data with a bad CRC. The hub keeps the data of a split transaction, so
- * the complete-split is made again. */
+/* Data with a bad CRC. The hub keeps the data of a control or bulk split
+ * transaction, so the complete-split is made again. It does not keep the
+ * data of an interrupt endpoint: the next complete-split gives the rest of
+ * the data, or nothing. The packet is lost and the device has its
+ * handshake, so that is an error, as XUH_SplitInPeriodicLate is. */
 XUH_InRetry:
     ldaw        r10, r4[11]
     ldw         r3, r10[10]
-    bt          r3, XUH_InSplitAgain
-    bu          XUH_Pending
+    bf          r3, XUH_Pending
+    ldw         r6, r10[6]              // Service period (word 17)
+    bf          r6, XUH_Defer
+    ldc         r9, 0
+    stw         r9, r10[10]
+    sub         r9, r9, -XFER_CRC
+    bu          XUH_Complete
 
 .size XUH_IoLoop, .-XUH_IoLoop
 .cc_bottom XUH_IoLoop.func
