@@ -84,8 +84,9 @@ Known issues
 
 * USB support is experimental. A device that does not answer, or answers with
   STALL, ends the transfer with an error. Repeated NAKs can keep a control
-  or bulk transfer pending indefinitely. There is no cancellation API
-  (`#8 <https://github.com/xross/lib_xuh/issues/8>`__). Disconnect detection
+  or bulk transfer pending indefinitely. A client can end it with
+  ``XUH_CancelTransfer()``, but the host core and the mass storage driver do
+  not yet do so (`#8 <https://github.com/xross/lib_xuh/issues/8>`__). Disconnect detection
   and recovery are incomplete
   (`#9 <https://github.com/xross/lib_xuh/issues/9>`__).
 * A NYET response to an OUT transfer is taken as an ACK, and PING is not used

@@ -19,6 +19,9 @@ UNRELEASED
   * ADDED:     XUH_BindSlot(): a device address for each channel slot, and
     control slots other than slot 0, so that slots can serve different devices
     on one bus. XUH_SetDeviceAddress() sets the address of the default device
+  * ADDED:     XUH_CancelTransfer() ends a transfer that is still active, for
+    example one that the device keeps answering with NAK. The transfer ends
+    with the new result XUH_XFER_ERR_CANCELLED
   * ADDED:     XUH_ConfigureInterruptEndpoint(): a transfer that is answered
     NAK is tried again at the endpoint's service interval, not in each tick
   * ADDED:     XUH_ConfigureIsoEndpoint() for single-transaction high-speed

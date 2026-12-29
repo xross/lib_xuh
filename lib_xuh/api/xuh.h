@@ -133,6 +133,15 @@ int XUH_PollTransfer(XUH_Ep ep);
  * With XUH_XFER_ERR_CANCELLED no data was transferred and the data toggle is
  * unchanged, so the same packet can be submitted again. The slot can be bound
  * again after the result is collected.
+ *
+ * The request is for the slot, not for one transfer: the host ends the
+ * transfer that is on the slot when it comes to the slot. If one task makes
+ * this call while another task collects the result of the transfer and
+ * submits a new one, the new transfer can be the one that ends. So when the
+ * call is made from a second task, the task that owns the slot must not
+ * submit a new transfer on it until that call has returned and it has
+ * collected XUH_XFER_ERR_CANCELLED or the result of the transfer. The tasks
+ * make that agreement: the library has no lock for it.
  * Returns 0, or XUH_XFER_ERR_INVALID if the slot has no transfer. */
 int XUH_CancelTransfer(XUH_Ep ep);
 
