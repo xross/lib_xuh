@@ -420,8 +420,8 @@ XUH_Status XUH_Host_EnumerateChild(XUH_Host *parent, XUH_Host *child, XUH_Device
         if (!bus->lock) return XUH_ERR_NO_RESOURCE;
     }
 
-    /* An address is used even if the enumeration then fails: the device can
-     * have it by then. */
+    /* An address stays in use if the enumeration fails after the device got
+     * it: see below. */
     lock_acquire(bus->lock);
     unsigned address = XUH_DEVICE_ADDRESS + 1u + bus->children;
     if (address <= LAST_ADDRESS) bus->children++;
@@ -434,6 +434,13 @@ XUH_Status XUH_Host_EnumerateChild(XUH_Host *parent, XUH_Host *child, XUH_Device
     child->activity = bus->activity;
 
     XUH_Status status = enumerate(child, device, address);
+    if (status != XUH_OK && !child->address) {
+        /* The device did not get the address: it is free again, unless
+         * another device got a later one meanwhile */
+        lock_acquire(bus->lock);
+        if (XUH_DEVICE_ADDRESS + bus->children == address) bus->children--;
+        lock_release(bus->lock);
+    }
     XUH_Host_ReportActivity(child, status == XUH_OK ? XUH_ACTIVITY_IDLE : XUH_ACTIVITY_ERROR);
     return status;
 }
