@@ -341,7 +341,9 @@ XUH_Status XUH_Hub_WaitForChange(XUH_Hub *hub, unsigned ticks, unsigned *ports)
     return XUH_OK;
 }
 
-XUH_Status XUH_Hub_WaitForDevice(XUH_Host *host, XUH_Host *child, XUH_Device *device,
+/* Declared in xuh_host.h: its usual caller has no hub. It is here so that the
+ * host core does not depend on the hub driver. */
+XUH_Status XUH_Host_WaitForClass(XUH_Host *host, XUH_Host *child, XUH_Device *device,
                                  int classCode, int subClass, int protocol, XUH_Host **context)
 {
     XUH_Hub hub;

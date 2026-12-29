@@ -7,7 +7,6 @@
 
 #include "ff.h"
 #include "xuh_host.h"
-#include "xuh_hub.h"
 #include "xuh_msc.h"
 #include "usb_host.h"
 
@@ -128,7 +127,7 @@ void UsbHost(chanend c_out[], unsigned n_out, chanend c_in[], unsigned n_in)
     /* The mass storage device on the host port, or the first one behind a
      * hub that is there */
     printf("Waiting for a USB device\n");
-    status = XUH_Hub_WaitForDevice(&host, &behindHub, &device, XUH_MSC_CLASS, XUH_MSC_SUBCLASS_SCSI,
+    status = XUH_Host_WaitForClass(&host, &behindHub, &device, XUH_MSC_CLASS, XUH_MSC_SUBCLASS_SCSI,
                                    XUH_MSC_PROTOCOL_BULK_ONLY, &context);
     if (status == XUH_OK)
     {

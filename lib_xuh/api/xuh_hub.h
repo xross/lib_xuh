@@ -63,30 +63,6 @@ typedef struct {
     uint32_t statusData[4];   /* The packet of that transfer */
 } XUH_Hub;
 
-/* Wait for a device with an interface of a class, with or without a hub: for
- * an application that uses one device. A negative subclass or protocol
- * matches any.
- *
- * Waits for the device on the host port and enumerates it, as
- * XUH_Host_WaitForDevice() does. If that device has such an interface, it is
- * the result, and `*context` is `host`. If it is a hub, the devices behind
- * it are enumerated, port by port, until one has such an interface: that
- * device is the result, and `*context` is `child`. Use `*context` and
- * `device` with the class driver, as after XUH_Host_WaitForDevice().
- *
- * The devices on the ports before the result are enumerated and not used.
- * The ports after it are not reset. The hub structure is not kept, so
- * XUH_Hub_WaitForChange() cannot be used: an application that needs more
- * than one device behind the hub uses XUH_Hub_Open() itself.
- * Returns XUH_ERR_UNSUPPORTED if no device has such an interface. If the
- * enumeration of a device behind the hub failed, and no other device has such
- * an interface, the result is the status of the first such failure: that
- * device can be the wanted one. In both cases `device` describes the last
- * device that was enumerated with success, which is the hub if there was no
- * other. The function has an XUH_Device on its stack. */
-XUH_Status XUH_Hub_WaitForDevice(XUH_Host *host, XUH_Host *child, XUH_Device *device,
-                                 int classCode, int subClass, int protocol, XUH_Host **context);
-
 /* Open the hub class interface of an enumerated device: read the hub
  * descriptor, give power to every port, wait until the power is good and
  * the devices have had time to connect (XUH_HUB_CONNECT_TICKS), clear the

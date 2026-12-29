@@ -61,7 +61,7 @@ class FindBus(Bus):
 
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.replace(" ", "-"))
 def test_hub_find(build_dir, capfd, case):
-    """XUH_Hub_WaitForDevice() gives the device with the wanted class, on the
+    """XUH_Host_WaitForClass() gives the device with the wanted class, on the
     host port or behind a hub."""
     xe = build_dir / "bin/test_hub_find.xe"
     Pyxsim.build(xe, build_dir=build_dir)

@@ -100,6 +100,34 @@ An application that handles a device class itself can find an interface with
 ``XUH_Host_ControlIn()``, ``XUH_Host_ControlOut()`` and
 ``XUH_Host_ControlNoData()`` for control requests.
 
+An application that uses one device needs only one call to work with or
+without a hub. ``XUH_Host_WaitForClass()`` waits for the device on the host
+port, as ``XUH_Host_WaitForDevice()`` does. If that device has an interface
+of the given class, it is the result. If it is a hub, the call enumerates the
+devices behind it, port by port, and the result is the first one with such an
+interface. ``context`` is then the host context to use with the class driver:
+
+.. code-block:: c
+
+    XUH_Host host, behind_hub, *context;
+    XUH_Device device;
+    XUH_Msc msc;
+
+    XUH_Host_Init(&host, c_out[0], c_in[0], &c_out[1], n_out - 1, &c_in[1], n_in - 1);
+    if (XUH_Host_WaitForClass(&host, &behind_hub, &device, XUH_MSC_CLASS, XUH_MSC_SUBCLASS_SCSI,
+                              XUH_MSC_PROTOCOL_BULK_ONLY, &context) == XUH_OK)
+    {
+        XUH_Msc_Open(&msc, context, &device);
+    }
+
+The call returns ``XUH_ERR_UNSUPPORTED`` if no device has such an interface.
+If the enumeration of a device behind the hub fails, the call goes on to the
+other ports. If none of them has such a device, it returns the status of that
+failure, because the device that failed can be the wanted one.
+
+An application that uses more than one device behind a hub uses the hub
+driver itself: see `Hub driver`_.
+
 Devices behind a hub
 ====================
 
@@ -157,34 +185,6 @@ of such a device are not supported, and a low-speed device is not supported.
 
 Hub driver
 ==========
-
-An application that uses one device needs only one call to work with or
-without a hub. ``XUH_Hub_WaitForDevice()`` waits for the device on the host
-port, as ``XUH_Host_WaitForDevice()`` does. If that device has an interface
-of the given class, it is the result. If it is a hub, the call enumerates the
-devices behind it, port by port, and the result is the first one with such an
-interface. ``context`` is then the host context to use with the class driver:
-
-.. code-block:: c
-
-    XUH_Host host, behind_hub, *context;
-    XUH_Device device;
-    XUH_Msc msc;
-
-    XUH_Host_Init(&host, c_out[0], c_in[0], &c_out[1], n_out - 1, &c_in[1], n_in - 1);
-    if (XUH_Hub_WaitForDevice(&host, &behind_hub, &device, XUH_MSC_CLASS, XUH_MSC_SUBCLASS_SCSI,
-                              XUH_MSC_PROTOCOL_BULK_ONLY, &context) == XUH_OK)
-    {
-        XUH_Msc_Open(&msc, context, &device);
-    }
-
-The call returns ``XUH_ERR_UNSUPPORTED`` if no device has such an interface.
-If the enumeration of a device behind the hub fails, the call goes on to the
-other ports. If none of them has such a device, it returns the status of that
-failure, because the device that failed can be the wanted one.
-
-An application that uses more than one device behind a hub uses the calls
-below.
 
 ``xuh_hub.h`` has a driver for the hub class. ``XUH_Hub_Open()`` reads the hub
 descriptor, gives power to every port and waits for the devices to connect.

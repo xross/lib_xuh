@@ -54,7 +54,7 @@ UNRELEASED
   * ADDED:     XUH_Host_ReleaseEndpoint() gives a claimed channel slot back.
     A claim of an endpoint that had a slot before sets the data toggle of the
     device endpoint to DATA0, with ClearFeature(ENDPOINT_HALT)
-  * ADDED:     XUH_Hub_WaitForDevice() gives the device with an interface of
+  * ADDED:     XUH_Host_WaitForClass() gives the device with an interface of
     a class, on the host port or behind a hub. The examples app_xuh_msc and
     app_xuh_msc_bench use it
   * ADDED:     XUH_InTransfer_Start(), XUH_InTransfer_Complete(),

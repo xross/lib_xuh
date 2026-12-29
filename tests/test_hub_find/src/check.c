@@ -1,4 +1,4 @@
-/* XUH_Hub_WaitForDevice() for a mass storage device. The device peer in
+/* XUH_Host_WaitForClass() for a mass storage device. The device peer in
  * tests/test_hub_find.py has that device on the host port, behind a hub, or
  * not at all: the test checks what this application prints for each. */
 #include <stdint.h>
@@ -6,7 +6,7 @@
 #include <print.h>
 #include <xccompat.h>
 
-#include "xuh_hub.h"
+#include "xuh_host.h"
 #include "xuh_msc.h"
 
 /* Vendor requests of the peer: see tests/support/usb_bus.py */
@@ -40,7 +40,7 @@ void check_hub_find(chanend c_out[2], chanend c_in[2])
     unsigned received;
 
     XUH_Host_Init(&host, c_out[0], c_in[0], &c_out[1], 1, &c_in[1], 1);
-    XUH_Status status = XUH_Hub_WaitForDevice(&host, &child, &device, XUH_MSC_CLASS,
+    XUH_Status status = XUH_Host_WaitForClass(&host, &child, &device, XUH_MSC_CLASS,
                                               XUH_MSC_SUBCLASS_SCSI, XUH_MSC_PROTOCOL_BULK_ONLY,
                                               &context);
     printstr("Status ");
