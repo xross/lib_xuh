@@ -44,6 +44,12 @@ endpoints that get a slot again, and for no other. A claim of an endpoint
 that has a slot fails with no request to the device, and a claim is good
 when the device answers that request with STALL.
 
+``test_hub_find`` checks ``XUH_Hub_WaitForDevice()`` for a mass storage
+device in four cases: the device is on the host port, it is behind a hub
+(after a port with no device and a device of another class, and before a
+device that must not be reset), no such device is behind the hub, and the
+device on the host port is neither.
+
 ``test_hub`` runs the hub driver against a peer with a seven-port hub
 (``Hub`` in ``support/usb_bus.py``): high-speed devices on ports 1 and 4, no
 device on port 2, a full-speed device on port 3, a device on port 5 that
