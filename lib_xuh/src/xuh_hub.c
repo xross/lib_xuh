@@ -96,6 +96,15 @@ XUH_Status XUH_Hub_Open(XUH_Hub *hub, XUH_Host *host, const XUH_Device *device)
     }
     /* bPwrOn2PwrGood is in units of 2 ms */
     wait_ticks(desc[5] * 200000u + XUH_HUB_CONNECT_TICKS);
+
+    /* The devices that are there now have had their time to connect. Clear
+     * their reports, so that a connection report after this is a new device. */
+    for (unsigned port = 1; port <= hub->portCount; port++) {
+        unsigned portStatus, change;
+        status = XUH_Hub_GetPortStatus(hub, port, &portStatus, &change);
+        if (status == XUH_OK) status = XUH_Hub_ClearPortChanges(hub, port, change);
+        if (status != XUH_OK) return status;
+    }
     return XUH_OK;
 }
 
@@ -170,6 +179,18 @@ XUH_Status XUH_Hub_EnumeratePort(XUH_Hub *hub, unsigned port, XUH_Host *child, X
     if (!(portStatus & XUH_HUB_PORT_CONNECTION)) {
         status = XUH_Hub_ClearPortChanges(hub, port, change);
         return status == XUH_OK ? XUH_ERR_DISCONNECTED : status;
+    }
+    if (change & XUH_HUB_CHANGE_CONNECTION) {
+        /* A new connection: give it time to become stable before the reset.
+         * If it changes again in that time, leave the report, so that the
+         * hub reports the port again. */
+        status = XUH_Hub_ClearPortChanges(hub, port, change);
+        if (status != XUH_OK) return status;
+        wait_ticks(XUH_HUB_CONNECT_TICKS);
+        status = XUH_Hub_GetPortStatus(hub, port, &portStatus, &change);
+        if (status != XUH_OK) return status;
+        if (!(portStatus & XUH_HUB_PORT_CONNECTION) || (change & XUH_HUB_CHANGE_CONNECTION))
+            return XUH_ERR_DISCONNECTED;
     }
 
     status = reset_port(hub, port, &portStatus);

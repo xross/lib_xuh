@@ -154,7 +154,7 @@ and enumerates it with ``XUH_Host_EnumerateChild()``:
 
 .. code-block:: c
 
-    XUH_Host host, child[4];
+    XUH_Host host, child[XUH_HUB_MAX_PORTS];
     XUH_Device hub_device, device;
     XUH_Hub hub;
 
@@ -176,8 +176,11 @@ enumerated, so that the device does not answer at address 0 when the next
 port is reset.
 
 ``XUH_Hub_WaitForChange()`` waits, with a timeout, for the hub to report a
-change on a port, such as a device that is connected or removed after the
-start. The first call claims one IN channel slot for the status change
+change on a port, such as a device that is connected or removed after
+``XUH_Hub_Open()``. ``XUH_Hub_EnumeratePort()`` gives a newly connected
+device 100 ms to become stable before it resets the port. If the connection
+changes again in that time, it returns ``XUH_ERR_DISCONNECTED`` and the hub
+reports the port again. The first call claims one IN channel slot for the status change
 endpoint of the hub, with the service interval of that endpoint. Read what
 changed with ``XUH_Hub_GetPortStatus()``. A change is reported again until it
 is cleared: ``XUH_Hub_EnumeratePort()`` clears the changes of its port, and

@@ -4,7 +4,7 @@
  * C API, with the same threading rules as xuh_host.h.
  *
  *     XUH_Hub hub;
- *     XUH_Host child[4];
+ *     XUH_Host child[XUH_HUB_MAX_PORTS];
  *     XUH_Device device;
  *     if (XUH_Hub_Open(&hub, &host, &hub_device) == XUH_OK) {
  *         for (unsigned port = 1; port <= hub.portCount; port++) {
@@ -62,8 +62,10 @@ typedef struct {
 } XUH_Hub;
 
 /* Open the hub class interface of an enumerated device: read the hub
- * descriptor, give power to every port and wait until the power is good and
- * the devices have had time to connect (XUH_HUB_CONNECT_TICKS).
+ * descriptor, give power to every port, wait until the power is good and
+ * the devices have had time to connect (XUH_HUB_CONNECT_TICKS), and clear
+ * the change bits of the ports. A connection that the hub reports after
+ * this is thus a new device.
  * Returns XUH_ERR_UNSUPPORTED, without using the bus, if the device is not a
  * hub, and XUH_ERR_NO_RESOURCE if it has more than XUH_HUB_MAX_PORTS ports.
  * Uses no channel slot. */
@@ -75,8 +77,10 @@ XUH_Status XUH_Hub_GetPortStatus(XUH_Hub *hub, unsigned port, unsigned *status, 
 /* Reset `port`, wait for the device to recover and enumerate it, as
  * XUH_Host_EnumerateChild() does: `child` becomes the host context of the
  * device, which `device` describes. Only one device can have address 0, so
- * enumerate one port at a time.
- * Returns XUH_ERR_DISCONNECTED if no device is on the port,
+ * enumerate one port at a time. A device that connected after
+ * XUH_Hub_Open() first gets XUH_HUB_CONNECT_TICKS to become stable.
+ * Returns XUH_ERR_DISCONNECTED if no device is on the port, or if its
+ * connection is not yet stable (the hub then reports the port again),
  * XUH_ERR_UNSUPPORTED if the device does not have the speed of the hub, and
  * XUH_ERR_TIMEOUT if the reset does not complete. The port is disabled again
  * if the device cannot be enumerated. If that request fails, the next call
