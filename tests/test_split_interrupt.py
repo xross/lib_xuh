@@ -34,10 +34,13 @@ class InterruptBus(Bus):
         self.full.tt = self.hub
         self.full.interrupt = {1: 1}
         self.full.to_send[1] = [pattern(5, 0x10), pattern(13, 0x20), pattern(11, 0x30), pattern(4, 0x40),
-                                pattern(6, 0x50)]
+                                pattern(6, 0x50), pattern(7, 0x80), pattern(11, 0x90), pattern(9, 0xa0),
+                                pattern(16, 0xb0)]
         # What the hub does with the start-split for each of those packets.
-        # It does not see the first start-split for the last one.
-        self.hub.periodic = [None, 5, 8, "late", "missed"]
+        # It does not see the first start-split for the fifth one. The last
+        # four are in two parts, with a part that ends at a word boundary
+        # when its CRC is included: 5 + 2, 5 + 6, 2 + 7 and 6 + 10 bytes.
+        self.hub.periodic = [None, 5, 8, "late", "missed", None, 5, 5, 2, 6]
         self.starts_before = 0
         super().__init__(clock, [self.hub, self.full, self.high])
 

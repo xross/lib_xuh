@@ -181,7 +181,11 @@ complete-split two to four microframes after it. The test has data in one
 part and in two parts (which the hub gives with the PID MDATA first), a result
 that the hub has late, a start-split that the hub does not see, frames with
 no data, intervals of 1 and 4 frames, a cancelled transfer and a STALL, with
-control transfers to the same device meanwhile.
+control transfers to the same device meanwhile. The two parts have lengths
+that end at a word boundary and lengths that do not. In the simulator the
+I/O loop always takes the event of the last word of a packet before the event
+of the end of the packet, so the other order, which hardware can have, is not
+tested here.
 
 ``test_slots`` runs at both speeds. The peer refuses every packet of a transfer
 on one slot, and checks that transfers on the last OUT and IN slots still get

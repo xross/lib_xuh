@@ -727,37 +727,39 @@ XUH_InOtherPid:                         // Not the expected PID: is it the other
 XUH_InWordEnd:
     mov         r5, r3
     crc32       r5, r11, r8             // r11 is 0
-    ldc         r6, CRC_RESIDUE
-    eq          r5, r5, r6
+    ldc         r11, CRC_RESIDUE
+    eq          r5, r5, r11
+    ldc         r11, 0
     bt          r5, XUH_InGood          // CRC complete: r10 is a copy
+/* r6 is the address that XUH_InWord stores to, as at XUH_InEnd. It is not
+ * always the start of the buffer: see XUH_SplitInPeriodicComplete. So no
+ * code from XUH_InEnd to here changes r6. */
 XUH_InWordUnread:
     crc32       r3, r10, r8
     crc32       r3, r11, r8
-    ldc         r6, CRC_RESIDUE
-    eq          r3, r3, r6
+    ldc         r5, CRC_RESIDUE
+    eq          r3, r3, r5
     bf          r3, XUH_InBadCrc
     add         r9, r9, 1
-    ldw         r6, r4[5]
-    sub         r6, r6, 4
     stw         r10, r6[r9]
     bu          XUH_InGood
 
 XUH_InNoWords:                          // A handshake, unless its one word is unread
-    ldc         r6, USB_PIDn_DATA0
-    eq          r6, r6, r7
-    bt          r6, XUH_InWordUnread
-    ldw         r6, r4[9]               // No handshakes or DATA1 on single-packet ISO
-    bt          r6, XUH_InProtocol
-    ldc         r6, USB_PIDn_NAK
-    eq          r6, r6, r7
-    bt          r6, XUH_InNak
-    ldc         r6, USB_PIDn_DATA1
-    eq          r6, r6, r7
-    bt          r6, XUH_InWordUnread
-    ldc         r6, USB_PIDn_STALL
-    eq          r6, r6, r7
+    ldc         r5, USB_PIDn_DATA0
+    eq          r5, r5, r7
+    bt          r5, XUH_InWordUnread
+    ldw         r5, r4[9]               // No handshakes or DATA1 on single-packet ISO
+    bt          r5, XUH_InProtocol
+    ldc         r5, USB_PIDn_NAK
+    eq          r5, r5, r7
+    bt          r5, XUH_InNak
+    ldc         r5, USB_PIDn_DATA1
+    eq          r5, r5, r7
+    bt          r5, XUH_InWordUnread
+    ldc         r5, USB_PIDn_STALL
+    eq          r5, r5, r7
     ldc         r9, 0
-    bf          r6, XUH_InNyet
+    bf          r5, XUH_InNyet
     sub         r9, r9, -XFER_STALL
     bu          XUH_InComplete
 
@@ -1071,9 +1073,9 @@ XUH_InNak:
 /* A handshake to an IN that is not NAK or STALL. r9: 0. NYET to a
  * complete-split: the hub has no result yet. */
 XUH_InNyet:
-    ldc         r6, USB_PIDn_MDATA      // A first part of one word, not yet read
-    eq          r6, r6, r7
-    bt          r6, XUH_InWordUnread
+    ldc         r5, USB_PIDn_MDATA      // A first part of one word, not yet read
+    eq          r5, r5, r7
+    bt          r5, XUH_InWordUnread
     ldaw        r10, r4[11]
     ldw         r3, r10[10]
     bf          r3, XUH_InProtocol      // Not in a complete-split

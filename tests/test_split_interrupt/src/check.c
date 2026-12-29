@@ -114,15 +114,21 @@ void check_split_interrupt(chanend c_out[2], chanend c_in[3])
     expect("interval of 1 frame", XUH_ConfigureInterruptEndpoint(interrupt, 1), 0);
     expect("split of a slot with an interval", XUH_ConfigureSplit(interrupt, HUB, HUB_PORT), -1);
 
-    /* The peer has five packets. The hub gives the second and the third in
+    /* The peer has nine packets. The hub gives the second and the third in
      * two parts (5 + 8 and 8 + 3 bytes), has the fourth late, and does not
-     * see the first start-split for the fifth. */
+     * see the first start-split for the fifth. The last four are in two
+     * parts, with a part that ends at a word boundary when its CRC is
+     * included. */
     check_data("interrupt IN", XUH_InTransfer(interrupt, data), 5, 0x10);
     check_data("interrupt IN in two parts, 5 + 8", XUH_InTransfer(interrupt, data), 13, 0x20);
     check_data("interrupt IN in two parts, 8 + 3", XUH_InTransfer(interrupt, data), 11, 0x30);
     check_data("interrupt IN, late", XUH_InTransfer(interrupt, data), 4, 0x40);
     check_data("interrupt IN after a start-split that the hub did not see",
                XUH_InTransfer(interrupt, data), 6, 0x50);
+    check_data("interrupt IN in two parts, 5 + 2", XUH_InTransfer(interrupt, data), 7, 0x80);
+    check_data("interrupt IN in two parts, 5 + 6", XUH_InTransfer(interrupt, data), 11, 0x90);
+    check_data("interrupt IN in two parts, 2 + 7", XUH_InTransfer(interrupt, data), 9, 0xa0);
+    check_data("interrupt IN in two parts, 6 + 10", XUH_InTransfer(interrupt, data), 16, 0xb0);
 
     /* No data for some frames, with control transfers to the same device
      * meanwhile. Then the peer gets a packet. */
