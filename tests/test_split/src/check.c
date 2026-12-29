@@ -96,7 +96,8 @@ static void bulk_in(XUH_Ep ep, const char *what, unsigned length, unsigned seed)
 }
 
 /* Tell the peer that the hub must not answer the next start-split (1) or
- * complete-split (2) */
+ * complete-split (2), or that the device must send its bulk IN packet of
+ * before one more time (3) */
 static void silence(XUH_Ep out, XUH_Ep in, unsigned phase)
 {
     setup(out, "request to the peer", VENDOR_OUT, REQUEST_MODEL, phase, 0);
@@ -208,6 +209,18 @@ void check_split(chanend c_out[4], chanend c_in[4])
     control_out(split_control_out, split_control_in, "queue a packet after the timeouts", REQUEST_QUEUE,
                 2, 0xe0, 7, 8);
     bulk_in(split_in, "split IN after the timeouts", 7, 0xe0);
+
+    /* The device sends that packet one more time, as when it did not get
+     * the handshake of the hub: the data PID is not the expected one. The
+     * host drops the packet and sends no handshake, which the hub does not
+     * expect. The transfer stays active: a new start-split gets the next
+     * packet, with the data PID that the host expects. */
+    silence(default_out, default_in, 3);
+    control_out(split_control_out, split_control_in, "queue a packet after a repeated one", REQUEST_QUEUE,
+                2, 0xe8, 5, 8);
+    bulk_in(split_in, "split IN after a repeated packet", 5, 0xe8);
+    control_out(split_control_out, split_control_in, "queue one more packet", REQUEST_QUEUE, 2, 0xf0, 3, 8);
+    bulk_in(split_in, "split IN with the next data PID", 3, 0xf0);
 
     setup(default_out, "end of the test", VENDOR_OUT, REQUEST_DONE, 0, 0);
     expect("end of the test", XUH_InTransfer(default_in, buffer), 0);

@@ -81,6 +81,8 @@ class Device:
         self.to_send = {}       # IN endpoint number: payloads not yet sent
         self.toggles = {}       # Endpoint address: next data PID
         self.refuse = {}        # Endpoint address: transactions to answer NAK first (-1: all)
+        self.repeat = {}        # IN endpoint address: times to send the packet before again
+        self.last_in = {}       # IN endpoint address: (data PID, payload) of the packet before
         self.stalled = set()    # Endpoint addresses that answer STALL
         self.tt = None          # The Hub whose transaction translator the device is behind
         self.no_halt = set()    # Endpoint addresses for which ClearFeature(ENDPOINT_HALT) gets STALL
@@ -533,10 +535,16 @@ class Bus(HighSpeedDevice):
             return NAK
         toggle = device.toggles.get(key, DATA0)
         if pid == IN:
+            if device.repeat.get(key) and key in device.last_in:
+                # As a device that did not get the handshake for its packet:
+                # the same data, with the same data PID
+                device.repeat[key] -= 1
+                return device.last_in[key]
             payload = device.in_data(endpoint)
             if payload is None:
                 return NAK
             device.toggles[key] = DATA0 if toggle == DATA1 else DATA1
+            device.last_in[key] = (toggle, payload)
             return toggle, payload
         assert data[0] == toggle, f"{device.name} OUT {endpoint}: data PID {data[0]:02x}"
         device.received.setdefault(endpoint, []).append(data[1])
