@@ -64,6 +64,12 @@
 #define XUH_HUB_RESET_RECOVERY_TICKS 2000000
 #endif
 
+/* Times that the hub driver resets a port and tries to enumerate its device,
+ * before it gives up. */
+#ifndef XUH_HUB_ENUMERATE_ATTEMPTS
+#define XUH_HUB_ENUMERATE_ATTEMPTS 3
+#endif
+
 /* 1: lib_xuh provides the FatFs disk I/O functions (disk_initialize() and so
  * on) for a mass storage device; see xuh_msc.h. The application must
  * then list lib_fatfs in its own dependencies: lib_xuh does not depend on it. */

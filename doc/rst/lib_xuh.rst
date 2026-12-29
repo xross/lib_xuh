@@ -175,6 +175,10 @@ speed of the hub. It disables the port again if the device cannot be
 enumerated, so that the device does not answer at address 0 when the next
 port is reset.
 
+Some devices give no answer after a port reset, for example one that was in
+use when the host started again. ``XUH_Hub_EnumeratePort()`` then resets the
+port and tries again, three times in all (``XUH_HUB_ENUMERATE_ATTEMPTS``).
+
 ``XUH_Hub_WaitForChange()`` waits, with a timeout, for the hub to report a
 change on a port, such as a device that is connected or removed after
 ``XUH_Hub_Open()``. ``XUH_Hub_EnumeratePort()`` gives a newly connected
@@ -579,6 +583,9 @@ application ``xuh_conf.h``.
    * - ``XUH_HUB_RESET_RECOVERY_TICKS``
      - 2000000
      - Time for a device to recover after its port reset, in 10 ns ticks
+   * - ``XUH_HUB_ENUMERATE_ATTEMPTS``
+     - 3
+     - Port resets and enumerations of a device before the hub driver gives up
    * - ``XUH_MSC_FATFS``
      - 0
      - Provide the FatFs disk functions

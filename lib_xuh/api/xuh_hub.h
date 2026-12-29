@@ -78,7 +78,9 @@ XUH_Status XUH_Hub_GetPortStatus(XUH_Hub *hub, unsigned port, unsigned *status, 
  * XUH_Host_EnumerateChild() does: `child` becomes the host context of the
  * device, which `device` describes. Only one device can have address 0, so
  * enumerate one port at a time. A device that connected after
- * XUH_Hub_Open() first gets XUH_HUB_CONNECT_TICKS to become stable.
+ * XUH_Hub_Open() first gets XUH_HUB_CONNECT_TICKS to become stable. If the
+ * device does not answer, the port is reset and the device is tried again,
+ * XUH_HUB_ENUMERATE_ATTEMPTS times in all.
  * Returns XUH_ERR_DISCONNECTED if no device is on the port, or if its
  * connection is not yet stable (the hub then reports the port again),
  * XUH_ERR_UNSUPPORTED if the device does not have the speed of the hub, and

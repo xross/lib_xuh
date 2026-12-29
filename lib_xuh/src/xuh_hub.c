@@ -193,19 +193,30 @@ XUH_Status XUH_Hub_EnumeratePort(XUH_Hub *hub, unsigned port, XUH_Host *child, X
             return XUH_ERR_DISCONNECTED;
     }
 
-    status = reset_port(hub, port, &portStatus);
-    if (status == XUH_OK) {
-        unsigned high = (portStatus & XUH_HUB_PORT_HIGH_SPEED) != 0;
-        if (!(portStatus & XUH_HUB_PORT_CONNECTION)) {
-            status = XUH_ERR_DISCONNECTED;
-        } else if (!(portStatus & XUH_HUB_PORT_ENABLE)) {
-            status = XUH_ERR_IO;
-        } else if ((portStatus & XUH_HUB_PORT_LOW_SPEED) || high != (hub->speed == XUH_SPEED_HIGH)) {
-            status = XUH_ERR_UNSUPPORTED;
-        } else {
-            wait_ticks(XUH_HUB_RESET_RECOVERY_TICKS);
-            status = XUH_Host_EnumerateChild(hub->host, child, device);
+    /* A device can give no answer after its port reset, for example one
+     * that was in use when the host started again. A new port reset
+     * recovers it. So reset the port and try again, with a longer wait
+     * each time, when the enumeration itself fails. */
+    for (unsigned attempt = 1;; attempt++) {
+        int tried = 0;
+        status = reset_port(hub, port, &portStatus);
+        if (status == XUH_OK) {
+            unsigned high = (portStatus & XUH_HUB_PORT_HIGH_SPEED) != 0;
+            if (!(portStatus & XUH_HUB_PORT_CONNECTION)) {
+                status = XUH_ERR_DISCONNECTED;
+            } else if (!(portStatus & XUH_HUB_PORT_ENABLE)) {
+                status = XUH_ERR_IO;
+            } else if ((portStatus & XUH_HUB_PORT_LOW_SPEED) || high != (hub->speed == XUH_SPEED_HIGH)) {
+                status = XUH_ERR_UNSUPPORTED;
+            } else {
+                wait_ticks(XUH_HUB_RESET_RECOVERY_TICKS * attempt);
+                status = XUH_Host_EnumerateChild(hub->host, child, device);
+                tried = 1;
+            }
         }
+        if (status == XUH_OK || !tried || status == XUH_ERR_NO_RESOURCE ||
+            status == XUH_ERR_UNSUPPORTED || attempt >= XUH_HUB_ENUMERATE_ATTEMPTS)
+            break;
     }
     /* A port that stays enabled has a device that can answer at address 0,
      * or at the address that it was given: take it off the bus. */

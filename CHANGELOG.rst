@@ -10,7 +10,8 @@ UNRELEASED
     the reset with a high-speed chirp is run at full speed
   * ADDED:     Hub class driver (xuh_hub.h): port power, port reset, port
     status, status change reports and the enumeration of the high-speed
-    devices behind a high-speed hub
+    devices behind a high-speed hub, with a new port reset and a new try
+    for a device that does not answer
   * ADDED:     Multiple transactions per high-speed microframe. A slot that
     needs a retry waits until the next microframe without blocking other slots
   * ADDED:     Simulator tests of full-speed transfers, of every answer a device
