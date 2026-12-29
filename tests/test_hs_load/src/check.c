@@ -15,6 +15,15 @@
 #endif
 #define GUARD 0xa7
 
+/* With INTERVAL_SLOTS, IN slots 2 and up are interrupt endpoints 6 and up,
+ * with bInterval 1 and up: 1, 2, 4, 8 and 16 microframes. Each has a transfer
+ * that the peer always refuses, so the slots sleep, and the scheduler wakes
+ * them at their intervals while the load runs. */
+#ifdef INTERVAL_SLOTS
+static XUH_Ep interval_in[INTERVAL_SLOTS];
+static uint32_t interval_buffer[INTERVAL_SLOTS][(64 + 4) / 4];
+#endif
+
 static const unsigned lengths[] = {LOAD_LENGTHS};
 #define PACKETS (sizeof(lengths) / sizeof(lengths[0]))
 
@@ -47,6 +56,9 @@ void check_hs_load(chanend c_out[SLOTS], chanend c_in[SLOTS])
     for (unsigned i = 0; i < SLOTS; i++) {
         XUH_Ep ep = XUH_InitEp(c_in[i]);
         if (i == 1) in = ep;
+#ifdef INTERVAL_SLOTS
+        if (i >= 2 && i - 2 < INTERVAL_SLOTS) interval_in[i - 2] = ep;
+#endif
     }
     if (XUH_SetEndpointAddress(in, 0x84) || XUH_SetEndpointAddress(out, 0x02)) fail("bind", 0, 0);
     XUH_SetDeviceAddress(5);
@@ -57,6 +69,19 @@ void check_hs_load(chanend c_out[SLOTS], chanend c_in[SLOTS])
     for (unsigned p = 0; p < LOAD_BURST; p++) {
         int result = XUH_OutTransfer(out, data, PACKET_BYTES);
         if (result != 0) fail("burst OUT result", p, result);
+#ifdef INTERVAL_SLOTS
+        /* The bus speed is known after the first packet: an interval can
+         * be set then */
+        for (unsigned i = 0; p == 0 && i < INTERVAL_SLOTS; i++)
+        {
+            if (XUH_SetEndpointAddress(interval_in[i], 0x86 + i) ||
+                XUH_ConfigureInterruptEndpoint(interval_in[i], i + 1) ||
+                XUH_SubmitIn(interval_in[i], (unsigned char *)interval_buffer[i]))
+            {
+                fail("interval slot", i, 0);
+            }
+        }
+#endif
     }
 
     for (unsigned p = 0; p < PACKETS; p++) {

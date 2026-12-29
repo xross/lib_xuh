@@ -1,4 +1,5 @@
 import re
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -7,9 +8,9 @@ import pytest
 from Pyxsim.testers import ComparisonTester
 
 from support.usb_clock import UsbClock
-from support.usb_fs_device import DATA1
+from support.usb_fs_device import DATA1, NAK
 from support.usb_hs_device import HighSpeedDevice
-from support.usb_packets import DATA0
+from support.usb_packets import DATA0, IN, token
 
 HEADER = (Path(__file__).parent / "test_hs_load/src/lengths.h").read_text()
 BURST = int(re.search(r"#define LOAD_BURST (\d+)", HEADER).group(1))
@@ -27,9 +28,47 @@ SCRIPT += [(kind, endpoint, (DATA1 if packet & 1 else DATA0, pattern(packet, len
            for packet, length in enumerate(LENGTHS)]
 
 
+# In the test_hs_load_interval build: interrupt IN endpoints, and the service
+# interval of each in microframes. The device refuses each of their packets.
+INTERVALS = {6: 1, 7: 2, 8: 4, 9: 8, 10: 16}
+
+
 class LoadDevice(HighSpeedDevice):
+    intervals = {}
+
+    def next_token(self):
+        """Answer NAK to the tokens of the interrupt endpoints, which are not
+        in the script, and keep their times"""
+        refused = {token(IN, self.address, endpoint): endpoint for endpoint in self.intervals}
+        while True:
+            packet = super().next_token()
+            if packet not in refused:
+                return packet
+            self.interval_tokens.append((refused[packet],) + tuple(self.tokens.pop()))
+            self.send(bytes((NAK,)))
+
+    def check_intervals(self):
+        """The interrupt slots were served at their intervals during the load"""
+        ticks = len(self.sof_starts)
+        for endpoint, interval in self.intervals.items():
+            tried = [frame for which, frame, _ in self.interval_tokens if which == endpoint]
+            assert tried, f"No token for interrupt endpoint {endpoint}"
+            assert len(tried) == len(set(tried)), f"Endpoint {endpoint}: two tokens in one microframe: {tried}"
+            # One try in each interval: not more, and with the load not many less
+            span = tried[-1] - tried[0]
+            assert len(tried) <= span // interval + 1, \
+                f"Endpoint {endpoint}, interval {interval}: {len(tried)} tokens in {span} microframes"
+            assert len(tried) >= (ticks - tried[0]) // interval // 2, \
+                f"Endpoint {endpoint}, interval {interval}: only {len(tried)} tokens in {ticks} microframes"
+        for endpoint, frame, offset in self.interval_tokens:
+            assert offset <= 95_000, f"Late token for endpoint {endpoint} in microframe {frame}: SOF + {offset:.0f} ns"
+        counts = Counter(endpoint for endpoint, _, _ in self.interval_tokens)
+        print(f"Interrupt tokens in {ticks} microframes: {dict(sorted(counts.items()))}", file=sys.stderr)
+
     def check_timing(self):
         super().check_timing()
+        if self.intervals:
+            self.check_intervals()
         # Check actual token times at UTMI, not the host's scheduling decisions.
         burst = self.tokens[:BURST]
         counts = Counter(frame for frame, _ in burst)
@@ -42,15 +81,20 @@ class LoadDevice(HighSpeedDevice):
 
 
 @pytest.mark.parametrize("app, offset_ns", [("test_hs_load", 0), ("test_hs_load", 5.6),
-                                            ("test_hs_load", 11.1), ("test_hs_load_14", 0)],
+                                            ("test_hs_load", 11.1), ("test_hs_load_14", 0),
+                                            ("test_hs_load_interval", 0)],
                          ids=lambda value: value if isinstance(value, str) else f"clock+{value}ns")
 def test_hs_load(build_dir, capfd, app, offset_ns):
     """High-speed packets without gaps, at the lowest thread speed supported,
-    at three phases of the 16.7 ns USB clock, and with a scan of 14 slots."""
+    at three phases of the 16.7 ns USB clock, with a scan of 14 slots, and
+    with five interrupt slots that sleep and wake meanwhile."""
     xe = build_dir / f"bin/{app}.xe"
     Pyxsim.build(xe, build_dir=build_dir)
     clock = UsbClock(offset_ns)
     device = LoadDevice(clock, address=5, script=SCRIPT)
+    device.interval_tokens = []
+    if app == "test_hs_load_interval":
+        device.intervals = INTERVALS
     tester = ComparisonTester([
         "XUH waiting for device...",
         "FULL speed dev detected!",
