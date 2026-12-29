@@ -128,6 +128,10 @@ The devices on a bus share the channel slots given to ``XUH_Host_Init()``:
   progress.
 * ``XUH_Host_ClaimEndpoint()`` takes a slot for each device from the same
   pool, so ``XUH_MAX_DATA_EPS`` is the number for all the devices together.
+  ``XUH_Host_ReleaseEndpoint()`` gives a slot back. A slot that is claimed
+  starts with the data toggle DATA0. For an endpoint that had a slot before,
+  the claim first sends ``ClearFeature(ENDPOINT_HALT)`` to the device, so that
+  the endpoint of the device starts with DATA0 too.
 
 After the first call, the contexts of different devices can be used from
 different tasks on the tile. The first call takes one lock resource.

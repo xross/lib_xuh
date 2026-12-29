@@ -7,6 +7,7 @@
 #define XUH_WORD_ALIGNED __attribute__((aligned(4)))
 
 enum {
+    REQ_CLEAR_FEATURE = 1,
     REQ_SET_ADDRESS = 5,
     REQ_GET_DESCRIPTOR = 6,
     REQ_SET_CONFIGURATION = 9,
@@ -236,7 +237,21 @@ XUH_Status XUH_Host_ClaimEndpoint(XUH_Host *host, unsigned address, XUH_Ep *ep)
     unsigned count = in ? bus->inCount : bus->outCount;
     uint8_t *claimed = in ? &bus->inClaimed : &bus->outClaimed;
     XUH_Status status = XUH_ERR_NO_RESOURCE;
+    uint32_t used = 1u << ((address & 0x0fu) + (in ? 16u : 0u));
 
+    if (host->usedEndpoints & used)
+    {
+        /* The endpoint had a slot before, so its data toggle in the device
+         * can be DATA1. The new slot starts with DATA0. This request makes
+         * the device start with DATA0 too: an endpoint recipient, and the
+         * feature ENDPOINT_HALT, which is 0. */
+        status = XUH_Host_ControlNoData(host, 0x02, REQ_CLEAR_FEATURE, 0, address);
+        if (status != XUH_OK)
+        {
+            return status;
+        }
+        status = XUH_ERR_NO_RESOURCE;
+    }
     if (bus->lock) lock_acquire(bus->lock);
     for (unsigned i = 0; i < count; i++) {
         if (*claimed & (1u << i)) continue;
@@ -250,6 +265,7 @@ XUH_Status XUH_Host_ClaimEndpoint(XUH_Host *host, unsigned address, XUH_Ep *ep)
             status = XUH_ERR_PROTOCOL;
         } else {
             *claimed = (uint8_t)(*claimed | (1u << i));
+            host->usedEndpoints |= used;
             *ep = slot;
             status = XUH_OK;
         }
@@ -398,6 +414,7 @@ XUH_Status XUH_Host_WaitForDevice(XUH_Host *host, XUH_Device *device)
     if (host->enumerated || host->bus) return XUH_ERR_UNSUPPORTED;
     host->enumerated = 1;
     host->outClaimed = host->inClaimed = 0;
+    host->usedEndpoints = 0; /* SET_CONFIGURATION sets each data toggle of the device to DATA0 */
 
     /* XUH_Manager() detects and resets the device; the first transfer
      * blocks until it has. Allow the device to settle first. */

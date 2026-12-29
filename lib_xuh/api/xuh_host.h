@@ -104,6 +104,7 @@ typedef struct XUH_Host {
     uint8_t configured;            /* It was successful */
     uint8_t address;               /* Of this device, or 0 before it has one */
     uint8_t children;              /* Addresses given by XUH_Host_EnumerateChild() */
+    uint32_t usedEndpoints;        /* Endpoints that had a slot: OUT in bits 0 to 15, IN in 16 to 31 */
     struct XUH_Host *bus;          /* The context that has the slots, or NULL if this one has */
     unsigned lock;                 /* Lock resource for the slots, or 0 while one device uses them */
     XUH_ACTIVITY_CALLBACK XUH_ActivityCallback activity;
@@ -170,7 +171,14 @@ int XUH_Device_FindInterface(const XUH_Device *device, int classCode, int subCla
 
 /* Bind a free channel slot to an endpoint address (direction bit included)
  * of the device of `host`, and return its handle. Slots stay claimed until
- * XUH_Host_ReleaseEndpoint() or the next XUH_Host_WaitForDevice(). */
+ * XUH_Host_ReleaseEndpoint() or the next XUH_Host_WaitForDevice().
+ *
+ * A new slot starts with the data toggle DATA0. If the endpoint had a slot
+ * before, the device can expect DATA1: it would then drop the next OUT packet
+ * and still acknowledge it. So for such an endpoint this call first sends
+ * ClearFeature(ENDPOINT_HALT) to the device, which sets the data toggle of
+ * the endpoint to DATA0 too, and returns the status of that request if it
+ * fails. */
 XUH_Status XUH_Host_ClaimEndpoint(XUH_Host *host, unsigned address, XUH_Ep *ep);
 
 /* Give back a slot that XUH_Host_ClaimEndpoint() returned, so that it can be
