@@ -191,7 +191,8 @@ XUH_Status XUH_Host_ClaimEndpoint(XUH_Host *host, unsigned address, XUH_Ep *ep);
 
 /* Give back a slot that XUH_Host_ClaimEndpoint() returned, so that it can be
  * claimed again, for this or another device on the bus. The slot must have
- * no transfer. Returns XUH_ERR_PROTOCOL if `ep` is not a claimed slot. */
+ * no transfer. Returns XUH_ERR_PROTOCOL if `ep` is not a slot that the device
+ * of `host` has now. */
 XUH_Status XUH_Host_ReleaseEndpoint(XUH_Host *host, XUH_Ep ep);
 
 /* Control transfer with a device-to-host data stage. Receives up to `length`

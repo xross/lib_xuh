@@ -305,13 +305,20 @@ XUH_Status XUH_Host_ReleaseEndpoint(XUH_Host *host, XUH_Ep ep)
     XUH_Host *bus = bus_of(host);
     XUH_Status status = XUH_ERR_PROTOCOL;
 
+    /* Only the device that has the slot can give it back. A handle that a
+     * device kept after it gave the slot back can be that of a slot which
+     * another device has now. */
     if (bus->lock) lock_acquire(bus->lock);
     for (unsigned i = 0; i < XUH_MAX_DATA_EPS; i++) {
-        if (i < bus->outCount && bus->out[i] == ep && (bus->outClaimed & (1u << i))) {
+        if (i < bus->outCount && bus->out[i] == ep && (bus->outClaimed & (1u << i)) &&
+            bus->outOwner[i] >> 8 == host->address)
+        {
             bus->outClaimed = (uint8_t)(bus->outClaimed & ~(1u << i));
             status = XUH_OK;
         }
-        if (i < bus->inCount && bus->in[i] == ep && (bus->inClaimed & (1u << i))) {
+        if (i < bus->inCount && bus->in[i] == ep && (bus->inClaimed & (1u << i)) &&
+            bus->inOwner[i] >> 8 == host->address)
+        {
             bus->inClaimed = (uint8_t)(bus->inClaimed & ~(1u << i));
             status = XUH_OK;
         }
