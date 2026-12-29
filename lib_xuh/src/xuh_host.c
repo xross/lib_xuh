@@ -236,43 +236,68 @@ XUH_Status XUH_Host_ClaimEndpoint(XUH_Host *host, unsigned address, XUH_Ep *ep)
     int in = (address & XUH_DIR_IN) != 0;
     unsigned count = in ? bus->inCount : bus->outCount;
     uint8_t *claimed = in ? &bus->inClaimed : &bus->outClaimed;
-    XUH_Status status = XUH_ERR_NO_RESOURCE;
+    uint16_t *owners = in ? bus->inOwner : bus->outOwner;
+    uint16_t owner = (uint16_t)(((unsigned)host->address << 8) | (address & 0xffu));
     uint32_t used = 1u << ((address & 0x0fu) + (in ? 16u : 0u));
+    unsigned index = count;
+    int duplicate = 0;
+    XUH_Status status = XUH_OK;
 
+    /* Take a free slot first, so that no request goes to the device when
+     * there is none. An endpoint that has a slot gets no second one: the
+     * request below would give its device a data toggle that the slot in
+     * use does not have. */
+    if (bus->lock) lock_acquire(bus->lock);
+    for (unsigned i = 0; i < count; i++)
+    {
+        if (!(*claimed & (1u << i)))
+        {
+            if (index == count) index = i;
+        }
+        else if (owners[i] == owner)
+        {
+            duplicate = 1;
+        }
+    }
+    if (!duplicate && index < count)
+    {
+        *claimed = (uint8_t)(*claimed | (1u << index));
+        owners[index] = owner;
+    }
+    if (bus->lock) lock_release(bus->lock);
+    if (duplicate) return XUH_ERR_PROTOCOL;
+    if (index == count) return XUH_ERR_NO_RESOURCE;
+
+    XUH_Ep slot = in ? bus->in[index] : bus->out[index];
     if (host->usedEndpoints & used)
     {
         /* The endpoint had a slot before, so its data toggle in the device
          * can be DATA1. The new slot starts with DATA0. This request makes
          * the device start with DATA0 too: an endpoint recipient, and the
-         * feature ENDPOINT_HALT, which is 0. */
+         * feature ENDPOINT_HALT, which is 0. A device answers STALL for an
+         * endpoint with no such feature, which is one with no data toggle,
+         * as an ISO endpoint: that is not a failure. */
         status = XUH_Host_ControlNoData(host, 0x02, REQ_CLEAR_FEATURE, 0, address);
-        if (status != XUH_OK)
-        {
-            return status;
-        }
-        status = XUH_ERR_NO_RESOURCE;
+        if (status == XUH_ERR_STALL) status = XUH_OK;
     }
-    if (bus->lock) lock_acquire(bus->lock);
-    for (unsigned i = 0; i < count; i++) {
-        if (*claimed & (1u << i)) continue;
-        XUH_Ep slot = in ? bus->in[i] : bus->out[i];
-        /* The slots of the first device follow the default device address.
-         * A child's slot has the address of the child, and is not a control
-         * slot. */
-        int failed = host == bus ? XUH_SetEndpointAddress(slot, address)
-                                 : !(address & 0x0fu) || XUH_BindSlot(slot, host->address, address);
-        if (failed) {
-            status = XUH_ERR_PROTOCOL;
-        } else {
-            *claimed = (uint8_t)(*claimed | (1u << i));
-            host->usedEndpoints |= used;
-            *ep = slot;
-            status = XUH_OK;
-        }
-        break;
+    /* The slots of the first device follow the default device address. A
+     * child's slot has the address of the child, and is not a control slot. */
+    if (status == XUH_OK &&
+        (host == bus ? XUH_SetEndpointAddress(slot, address)
+                     : !(address & 0x0fu) || XUH_BindSlot(slot, host->address, address)))
+    {
+        status = XUH_ERR_PROTOCOL;
     }
-    if (bus->lock) lock_release(bus->lock);
-    return status;
+    if (status != XUH_OK)
+    {
+        if (bus->lock) lock_acquire(bus->lock);
+        *claimed = (uint8_t)(*claimed & ~(1u << index));
+        if (bus->lock) lock_release(bus->lock);
+        return status;
+    }
+    host->usedEndpoints |= used;
+    *ep = slot;
+    return XUH_OK;
 }
 
 XUH_Status XUH_Host_ReleaseEndpoint(XUH_Host *host, XUH_Ep ep)

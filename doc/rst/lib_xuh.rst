@@ -131,7 +131,8 @@ The devices on a bus share the channel slots given to ``XUH_Host_Init()``:
   ``XUH_Host_ReleaseEndpoint()`` gives a slot back. A slot that is claimed
   starts with the data toggle DATA0. For an endpoint that had a slot before,
   the claim first sends ``ClearFeature(ENDPOINT_HALT)`` to the device, so that
-  the endpoint of the device starts with DATA0 too.
+  the endpoint of the device starts with DATA0 too. An endpoint can have one
+  slot at a time.
 
 After the first call, the contexts of different devices can be used from
 different tasks on the tile. The first call takes one lock resource.

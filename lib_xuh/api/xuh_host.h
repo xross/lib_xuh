@@ -99,6 +99,9 @@ typedef struct XUH_Host {
     XUH_Ep out[XUH_MAX_DATA_EPS], in[XUH_MAX_DATA_EPS];
     uint8_t outCount, inCount;
     uint8_t outClaimed, inClaimed; /* One bit per slot */
+    /* Of each claimed slot: the address of its device in bits 8 to 14, and
+     * the address of its endpoint */
+    uint16_t outOwner[XUH_MAX_DATA_EPS], inOwner[XUH_MAX_DATA_EPS];
     uint8_t maxPacketSize0;
     uint8_t enumerated;            /* An enumeration was started */
     uint8_t configured;            /* It was successful */
@@ -178,7 +181,12 @@ int XUH_Device_FindInterface(const XUH_Device *device, int classCode, int subCla
  * and still acknowledge it. So for such an endpoint this call first sends
  * ClearFeature(ENDPOINT_HALT) to the device, which sets the data toggle of
  * the endpoint to DATA0 too, and returns the status of that request if it
- * fails. */
+ * fails. A STALL is not a failure: an endpoint with no data toggle, as an
+ * ISO endpoint, has no such feature.
+ *
+ * Returns XUH_ERR_NO_RESOURCE if no slot is free, and XUH_ERR_PROTOCOL for
+ * endpoint 0 of a child and for an endpoint that has a slot now. In both
+ * cases no request goes to the device. */
 XUH_Status XUH_Host_ClaimEndpoint(XUH_Host *host, unsigned address, XUH_Ep *ep);
 
 /* Give back a slot that XUH_Host_ClaimEndpoint() returned, so that it can be
