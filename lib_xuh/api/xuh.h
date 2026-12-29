@@ -183,7 +183,11 @@ unsigned XUH_GetTransferTick(XUH_Ep ep);
 /* Receive one packet into `buffer` and return its length in bytes, or a
  * negative XUH_XFER_ERR_ code. `buffer` must be word aligned and hold
  * XUH_ISO_IN_BUFFER_BYTES for ISO, otherwise the endpoint's maximum packet
- * size plus 4 bytes. ISO packets are never acknowledged or retried. */
+ * size plus 4 bytes. An interrupt slot with split transactions needs the
+ * maximum packet size plus 8 bytes: the hub can give the data in two parts
+ * (see XUH_ConfigureInterruptEndpoint()). This is the same for each call
+ * that takes a buffer for an IN transfer. ISO packets are never acknowledged
+ * or retried. */
 int XUH_InTransfer(XUH_Ep ep, unsigned char buffer[]);
 
 /* XUH_InTransfer() in two parts, for a task that must stop waiting after a
