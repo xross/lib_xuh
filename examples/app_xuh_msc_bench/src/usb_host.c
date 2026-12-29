@@ -7,6 +7,7 @@
 
 #include "ff.h"
 #include "xuh_host.h"
+#include "xuh_hub.h"
 #include "xuh_msc.h"
 #include "usb_host.h"
 
@@ -116,23 +117,35 @@ static void benchmark(XUH_Msc *msc)
 
 void UsbHost(chanend c_out[], unsigned n_out, chanend c_in[], unsigned n_in)
 {
-    static XUH_Host host;
+    static XUH_Host host, behindHub;
     static XUH_Device device;
     static XUH_Msc msc;
+    XUH_Host *context;
     XUH_Status status;
 
     XUH_Host_Init(&host, c_out[0], c_in[0], &c_out[1], n_out - 1, &c_in[1], n_in - 1);
 
+    /* The mass storage device on the host port, or the first one behind a
+     * hub that is there */
     printf("Waiting for a USB device\n");
-    status = XUH_Host_WaitForDevice(&host, &device);
-    if (status == XUH_OK) status = XUH_Msc_Open(&msc, &host, &device);
-    if (status == XUH_OK) {
+    status = XUH_Hub_WaitForDevice(&host, &behindHub, &device, XUH_MSC_CLASS, XUH_MSC_SUBCLASS_SCSI,
+                                   XUH_MSC_PROTOCOL_BULK_ONLY, &context);
+    if (status == XUH_OK)
+    {
+        status = XUH_Msc_Open(&msc, context, &device);
+    }
+    if (status == XUH_OK)
+    {
         printf("Mass storage %04x:%04x, %u blocks of %u bytes\n", device.vendorId,
                device.productId, (unsigned)msc.blockCount, (unsigned)msc.blockSize);
         benchmark(&msc);
-    } else if (status == XUH_ERR_UNSUPPORTED) {
+    }
+    else if (status == XUH_ERR_UNSUPPORTED)
+    {
         printf("Not a mass storage device\n");
-    } else {
+    }
+    else
+    {
         printf("Failed, status %d\n", status);
     }
     printf("Done\n");

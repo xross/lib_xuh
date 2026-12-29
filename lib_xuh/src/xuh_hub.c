@@ -340,3 +340,32 @@ XUH_Status XUH_Hub_WaitForChange(XUH_Hub *hub, unsigned ticks, unsigned *ports)
     for (int i = 0; i < result && i < 4; i++) *ports |= (unsigned)data[i] << (8 * i);
     return XUH_OK;
 }
+
+XUH_Status XUH_Hub_WaitForDevice(XUH_Host *host, XUH_Host *child, XUH_Device *device,
+                                 int classCode, int subClass, int protocol, XUH_Host **context)
+{
+    XUH_Hub hub;
+    XUH_Status status = XUH_Host_WaitForDevice(host, device);
+
+    *context = host;
+    if (status != XUH_OK || XUH_Device_FindInterface(device, classCode, subClass, protocol) >= 0)
+    {
+        return status;
+    }
+    /* Not that class: XUH_ERR_UNSUPPORTED from here if it is not a hub */
+    status = XUH_Hub_Open(&hub, host, device);
+    if (status != XUH_OK)
+    {
+        return status;
+    }
+    for (unsigned port = 1; port <= hub.portCount; port++)
+    {
+        if (XUH_Hub_EnumeratePort(&hub, port, child, device) == XUH_OK &&
+            XUH_Device_FindInterface(device, classCode, subClass, protocol) >= 0)
+        {
+            *context = child;
+            return XUH_OK;
+        }
+    }
+    return XUH_ERR_UNSUPPORTED;
+}
