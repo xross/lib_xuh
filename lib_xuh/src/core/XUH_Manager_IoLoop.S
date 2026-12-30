@@ -867,11 +867,16 @@ XUH_OutTimeout:
  * result two to four microframes later:
  *
  *   tick Y      start-split, in a tick that is a multiple of the period,
- *               which is the first microframe of a frame       state 1
- *   tick Y+1    nothing                                        state 2
- *   tick Y+2    complete-split                                 state 3 after it
- *   tick Y+3    complete-split, if the one before gave NYET    state 4 after it
+ *               which is the first microframe of a frame
+ *   tick Y+1    nothing
+ *   tick Y+2    complete-split
+ *   tick Y+3    complete-split, if the one before gave NYET
  *   tick Y+4    complete-split, if the one before gave NYET
+ *
+ * Word 21 of such a slot is sofCounter at the start-split, with bit 31 set
+ * so that it is not 0. Each turn of the slot gets the row of this table from
+ * the ticks since then (SPLIT_TICKS), not from the number of its turns: see
+ * XUH_SplitInPeriodic. After tick Y+4 the transfer ends with XFER_MISSED.
  *
  * A complete-split can give the first part of the data with the PID MDATA,
  * and the next one the rest. The first part stays at the start of the
