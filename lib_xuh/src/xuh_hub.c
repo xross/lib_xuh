@@ -148,8 +148,13 @@ XUH_Status XUH_Hub_ClearPortChanges(XUH_Hub *hub, unsigned port, unsigned change
 static XUH_Status reset_port(XUH_Hub *hub, unsigned port, unsigned *portStatus)
 {
     unsigned change;
-    XUH_Status status = set_port_feature(hub, port, FEATURE_RESET);
+    XUH_Status status;
 
+    /* The hub enables the port at the end of the reset, with a device that
+     * answers at address 0. Until the driver has seen that end, no other
+     * port can be reset: see disable_port(). */
+    hub->enabledPort = (uint8_t)port;
+    status = set_port_feature(hub, port, FEATURE_RESET);
     for (unsigned poll = 0; status == XUH_OK && poll < RESET_POLLS; poll++) {
         wait_ticks(XUH_HUB_RESET_POLL_TICKS);
         status = XUH_Hub_GetPortStatus(hub, port, portStatus, &change);
@@ -162,13 +167,41 @@ static XUH_Status reset_port(XUH_Hub *hub, unsigned port, unsigned *portStatus)
              * the next call for the port waits for a stable connection: a
              * clear here could remove the report of a device that comes
              * back just before it. */
+            hub->enabledPort = 0;
             status = XUH_Hub_ClearPortChanges(hub, port, change & ~(unsigned)XUH_HUB_CHANGE_CONNECTION);
             return status == XUH_OK ? XUH_ERR_DISCONNECTED : status;
         }
         if ((change & XUH_HUB_CHANGE_RESET) && !(*portStatus & XUH_HUB_PORT_RESET))
+        {
+            hub->enabledPort = 0;
             return XUH_Hub_ClearPortChanges(hub, port, change);
+        }
     }
     return status == XUH_OK ? XUH_ERR_TIMEOUT : status;
+}
+
+/* Take hub->enabledPort off the bus: a port that could not be disabled, or
+ * one whose reset the driver did not see end, because a request failed
+ * during it. A hub can enable a port at the end of its reset also when a
+ * request to disable it came during the reset. So wait for that end first. */
+static XUH_Status disable_port(XUH_Hub *hub)
+{
+    unsigned port = hub->enabledPort, portStatus, change;
+    XUH_Status status;
+
+    for (unsigned poll = 0;; poll++)
+    {
+        status = XUH_Hub_GetPortStatus(hub, port, &portStatus, &change);
+        if (status != XUH_OK) return status;
+        if (!(portStatus & XUH_HUB_PORT_RESET)) break;
+        if (poll >= RESET_POLLS) return XUH_ERR_TIMEOUT;
+        wait_ticks(XUH_HUB_RESET_POLL_TICKS);
+    }
+    status = clear_port_feature(hub, port, FEATURE_ENABLE);
+    if (status != XUH_OK) return status;
+    hub->enabledPort = 0;
+    /* The report of the end of that reset. The connection report stays. */
+    return XUH_Hub_ClearPortChanges(hub, port, change & ~(unsigned)XUH_HUB_CHANGE_CONNECTION);
 }
 
 XUH_Status XUH_Hub_EnumeratePort(XUH_Hub *hub, unsigned port, XUH_Host *child, XUH_Device *device)
@@ -178,12 +211,13 @@ XUH_Status XUH_Hub_EnumeratePort(XUH_Hub *hub, unsigned port, XUH_Host *child, X
 
     memset(device, 0, sizeof(*device));
     if (!port || port > hub->portCount) return XUH_ERR_PROTOCOL;
-    /* A port that could not be disabled can have a device that answers at
-     * address 0: no other port can be reset before that is done. */
-    if (hub->enabledPort) {
-        status = clear_port_feature(hub, hub->enabledPort, FEATURE_ENABLE);
+    /* A port that could not be disabled, or whose reset has no known end,
+     * can have a device that answers at address 0: no other port can be
+     * reset before that is done. */
+    if (hub->enabledPort)
+    {
+        status = disable_port(hub);
         if (status != XUH_OK) return status;
-        hub->enabledPort = 0;
     }
     status = XUH_Hub_GetPortStatus(hub, port, &portStatus, &change);
     if (status != XUH_OK) return status;
@@ -260,9 +294,13 @@ XUH_Status XUH_Hub_EnumeratePort(XUH_Hub *hub, unsigned port, XUH_Host *child, X
             break;
     }
     /* A port that stays enabled has a device that can answer at address 0,
-     * or at the address that it was given: take it off the bus. */
-    if (status != XUH_OK && clear_port_feature(hub, port, FEATURE_ENABLE) != XUH_OK)
+     * or at the address that it was given: take it off the bus. A port
+     * whose reset has no known end is for the next call: a request to
+     * disable it now could come before the hub enables it. */
+    if (status != XUH_OK && !hub->enabledPort && clear_port_feature(hub, port, FEATURE_ENABLE) != XUH_OK)
+    {
         hub->enabledPort = (uint8_t)port;
+    }
     return status;
 }
 

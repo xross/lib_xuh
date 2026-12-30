@@ -56,7 +56,7 @@ typedef struct {
     uint8_t statusAddress;    /* Status change endpoint */
     uint8_t statusInterval;
     uint8_t statusActive;     /* A transfer is started on statusIn */
-    uint8_t enabledPort;      /* A port that must be disabled before another is reset, or 0 */
+    uint8_t enabledPort;      /* A port that must be disabled before a port is reset, or 0 */
     XUH_Ep statusIn;          /* 0 until XUH_Hub_WaitForChange() claims a slot */
     uint32_t statusData[4];   /* The packet of that transfer */
 } XUH_Hub;
@@ -88,7 +88,10 @@ XUH_Status XUH_Hub_GetPortStatus(XUH_Hub *hub, unsigned port, unsigned *status, 
  * XUH_ERR_UNSUPPORTED if the device does not have the speed of the hub, and
  * XUH_ERR_TIMEOUT if the reset does not complete. The port is disabled again
  * if the device cannot be enumerated. If that request fails, the next call
- * makes it again, and returns its error if it fails again.
+ * makes it again, and returns its error if it fails again. If a request
+ * fails during the port reset, the hub can enable the port later: the next
+ * call, for each port, first waits for the end of that reset and disables
+ * the port, and returns the error if that fails.
  *
  * The call clears the connection report of the port only before it waits
  * for a stable connection, and it reads the port status again after that.
