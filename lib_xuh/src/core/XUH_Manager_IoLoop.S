@@ -1109,9 +1109,9 @@ XUH_InNyet:
     ldaw        r10, r4[11]
     ldw         r3, r10[10]
     bf          r3, XUH_InProtocol      // Not in a complete-split
-    ldc         r6, USB_PIDn_ERR        // The hub got a damaged packet from the device:
-    eq          r6, r6, r7              // as if the device had no data
-    bt          r6, XUH_InNak
+    ldc         r6, USB_PIDn_ERR
+    eq          r6, r6, r7
+    bt          r6, XUH_InSplitErr
     ldc         r6, USB_PIDn_NYET
     eq          r6, r6, r7
     bf          r6, XUH_InProtocol
@@ -1126,6 +1126,15 @@ XUH_InSplitAgain:
     lsu         r6, r6, r3
     bt          r6, XUH_Defer
     bu          XUH_InNak
+
+/* ERR. r10: word 11 of the slot. For an interrupt endpoint, the hub got a
+ * damaged packet from the device, or none: as if the device had no data. A
+ * hub gives no ERR for a control or bulk transaction. A slot with no service
+ * period would be tried again with no end, so there it is an error. */
+XUH_InSplitErr:
+    ldw         r6, r10[6]              // Service period (word 17)
+    bt          r6, XUH_InNak
+    bu          XUH_InProtocol
 
 /* Data with a bad CRC. The hub keeps the data of a control or bulk split
  * transaction, so the complete-split is made again. It does not keep the
