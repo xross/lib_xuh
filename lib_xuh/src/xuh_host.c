@@ -243,6 +243,13 @@ XUH_Status XUH_Host_ClaimEndpoint(XUH_Host *host, unsigned address, XUH_Ep *ep)
     int duplicate = 0;
     XUH_Status status = XUH_OK;
 
+    /* An address with reserved bits, and endpoint 0 of a child, which has
+     * the shared control slots: refuse them before a slot is taken or a
+     * request goes to the device */
+    if ((address & ~0x8fu) || (host != bus && !(address & 0x0fu)))
+    {
+        return XUH_ERR_PROTOCOL;
+    }
     /* Take a free slot first, so that no request goes to the device when
      * there is none. An endpoint that has a slot gets no second one: the
      * request below would give its device a data toggle that the slot in
@@ -284,7 +291,7 @@ XUH_Status XUH_Host_ClaimEndpoint(XUH_Host *host, unsigned address, XUH_Ep *ep)
      * child's slot has the address of the child, and is not a control slot. */
     if (status == XUH_OK &&
         (host == bus ? XUH_SetEndpointAddress(slot, address)
-                     : !(address & 0x0fu) || XUH_BindSlot(slot, host->address, address)))
+                     : XUH_BindSlot(slot, host->address, address)))
     {
         status = XUH_ERR_PROTOCOL;
     }

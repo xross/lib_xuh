@@ -185,8 +185,9 @@ int XUH_Device_FindInterface(const XUH_Device *device, int classCode, int subCla
  * ISO endpoint, has no such feature.
  *
  * Returns XUH_ERR_NO_RESOURCE if no slot is free, and XUH_ERR_PROTOCOL for
- * endpoint 0 of a child and for an endpoint that has a slot now. In both
- * cases no request goes to the device. */
+ * an address that is not an endpoint address, for endpoint 0 of a child and
+ * for an endpoint that has a slot now. In these cases no request goes to
+ * the device. */
 XUH_Status XUH_Host_ClaimEndpoint(XUH_Host *host, unsigned address, XUH_Ep *ep);
 
 /* Give back a slot that XUH_Host_ClaimEndpoint() returned, so that it can be
