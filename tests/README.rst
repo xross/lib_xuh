@@ -81,8 +81,10 @@ for a long slot scan, at one clock offset.
 interrupt endpoints with service intervals of 1, 2, 4, 8 and 16 microframes.
 The peer refuses each of their packets, so the slots sleep, and the scheduler
 wakes them at their intervals while the load runs. The peer makes the same
-timing checks, also for the tokens of those slots, and checks that each slot
-has one token in an interval at most, and is not starved.
+timing checks, also for the tokens of those slots. It gets the tick number of
+the host from the frame number in each start of frame, and checks that no
+slot is tried again before the next tick that is a multiple of its interval,
+and that no slot is starved.
 
 ``test_hs_iso`` alternates ISO OUT and IN in the same high-speed microframe
 with six busy threads at the same three clock offsets as ``test_hs_load``.

@@ -10,7 +10,7 @@ from Pyxsim.testers import ComparisonTester
 from support.usb_clock import UsbClock
 from support.usb_fs_device import DATA1, NAK
 from support.usb_hs_device import HighSpeedDevice
-from support.usb_packets import DATA0, IN, token
+from support.usb_packets import DATA0, IN, SOF, token
 
 HEADER = (Path(__file__).parent / "test_hs_load/src/lengths.h").read_text()
 BURST = int(re.search(r"#define LOAD_BURST (\d+)", HEADER).group(1))
@@ -36,6 +36,22 @@ INTERVALS = {6: 1, 7: 2, 8: 4, 9: 8, 10: 16}
 class LoadDevice(HighSpeedDevice):
     intervals = {}
 
+    def receive(self, *args, **kwargs):
+        """Keep the frame number of each start of frame"""
+        packet = super().receive(*args, **kwargs)
+        if packet[0] == SOF and len(packet) == 3:
+            self.sof_frames.append(packet[1] | ((packet[2] & 7) << 8))
+        return packet
+
+    def host_ticks(self):
+        """The tick number of the host for each microframe of this device.
+        The host counts eight ticks to a frame, and a start of frame has the
+        frame number: the first microframe with a new frame number is tick 0
+        of that frame."""
+        frames = self.sof_frames
+        change = next(i for i in range(1, len(frames)) if frames[i] != frames[i - 1])
+        return [frames[change] * 8 + i - change for i in range(len(frames))]
+
     def next_token(self):
         """Answer NAK to the tokens of the interrupt endpoints, which are not
         in the script, and keep their times"""
@@ -50,15 +66,20 @@ class LoadDevice(HighSpeedDevice):
     def check_intervals(self):
         """The interrupt slots were served at their intervals during the load"""
         ticks = len(self.sof_starts)
+        host = self.host_ticks()
         for endpoint, interval in self.intervals.items():
-            tried = [frame for which, frame, _ in self.interval_tokens if which == endpoint]
+            tried = [host[frame] for which, frame, _ in self.interval_tokens if which == endpoint]
             assert tried, f"No token for interrupt endpoint {endpoint}"
-            assert len(tried) == len(set(tried)), f"Endpoint {endpoint}: two tokens in one microframe: {tried}"
-            # One try in each interval: not more, and with the load not many less
-            span = tried[-1] - tried[0]
-            assert len(tried) <= span // interval + 1, \
-                f"Endpoint {endpoint}, interval {interval}: {len(tried)} tokens in {span} microframes"
-            assert len(tried) >= (ticks - tried[0]) // interval // 2, \
+            # The first try is at once. After a refusal the slot sleeps until
+            # the next tick whose number is a multiple of its interval: the
+            # next try is in that tick, or later when other slots fill it,
+            # but never sooner.
+            for before, after in zip(tried, tried[1:]):
+                wake = (before // interval + 1) * interval
+                assert after >= wake, \
+                    f"Endpoint {endpoint}, interval {interval}: tokens in ticks {before} and {after}"
+            # With the load, a slot is not served many times less than that
+            assert len(tried) >= (ticks - (tried[0] - host[0])) // interval // 2, \
                 f"Endpoint {endpoint}, interval {interval}: only {len(tried)} tokens in {ticks} microframes"
         for endpoint, frame, offset in self.interval_tokens:
             assert offset <= 95_000, f"Late token for endpoint {endpoint} in microframe {frame}: SOF + {offset:.0f} ns"
@@ -93,6 +114,7 @@ def test_hs_load(build_dir, capfd, app, offset_ns):
     clock = UsbClock(offset_ns)
     device = LoadDevice(clock, address=5, script=SCRIPT)
     device.interval_tokens = []
+    device.sof_frames = []
     if app == "test_hs_load_interval":
         device.intervals = INTERVALS
     tester = ComparisonTester([
