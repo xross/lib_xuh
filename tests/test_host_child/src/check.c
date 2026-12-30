@@ -123,6 +123,9 @@ void check_host_child(chanend c_out[3], chanend c_in[3])
     expect("release a slot that is not claimed", XUH_Host_ReleaseEndpoint(&child_b, 0), XUH_ERR_PROTOCOL);
     expect("release IN of child A", XUH_Host_ReleaseEndpoint(&child_a, a_in), XUH_OK);
     expect("release it again", XUH_Host_ReleaseEndpoint(&child_a, a_in), XUH_ERR_PROTOCOL);
+    /* An endpoint that has a slot gets no second one, also when a slot is free */
+    expect("claim IN of the first device a second time", XUH_Host_ClaimEndpoint(&first, 0x81, &none),
+           XUH_ERR_PROTOCOL);
     expect("claim it for child B", XUH_Host_ClaimEndpoint(&child_b, 0x81, &none), XUH_OK);
     /* Child A kept its handle, which is now that of the slot of child B.
      * Child B still has the slot after this: it can give it back. */
@@ -159,6 +162,10 @@ void check_host_child(chanend c_out[3], chanend c_in[3])
      * expects DATA0, as the new slot sends. */
     bulk_out(b_out, "second OUT to child B", 0x78);
     expect("release OUT of child B", XUH_Host_ReleaseEndpoint(&child_b, b_out), XUH_OK);
+    /* An address that is not an endpoint address, while an OUT slot is free
+     * and endpoint 2 of child A had a slot: no request goes to the device */
+    expect("claim an address with reserved bits", XUH_Host_ClaimEndpoint(&child_a, 0x12, &none),
+           XUH_ERR_PROTOCOL);
     expect("claim OUT of child B again", XUH_Host_ClaimEndpoint(&child_b, 0x02, &b_out), XUH_OK);
     bulk_out(b_out, "OUT to child B on the new slot", 0x7c);
     pattern_in(&child_b, "control IN from child B after the STALL", 0x38, 8);
