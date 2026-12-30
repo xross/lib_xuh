@@ -56,7 +56,10 @@ after the peer takes a device off its port and puts a new device on a port.
 The connection of the new device changes again at first, and the test checks
 that the driver resets the port only when it is stable. One device gives no
 answer after its first port reset, and one at each try: the test checks that
-the driver resets the port again, three times at most.
+the driver resets the port again, three times at most. One status read fails
+during a port reset: the test checks that the next call, for another port,
+waits for the end of that reset and disables the port, and the peer fails the
+test for a port reset during the reset of a port.
 
 In the same test, the device on port 1 connects only a moment before the
 driver clears the connection reports at the open. The peer fails the test if a

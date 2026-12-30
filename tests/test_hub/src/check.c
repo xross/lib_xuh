@@ -167,6 +167,17 @@ void check_hub(chanend c_out[2], chanend c_in[3])
     expect("port 2, not stable", XUH_Hub_EnumeratePort(&hub, 2, &extra, &none), XUH_ERR_DISCONNECTED);
     expect("change reported again", XUH_Hub_WaitForChange(&hub, 20 * MS, &ports), XUH_OK);
     expect("port reported again", (int)ports, 0x04);
+    /* The peer fails the first status read in the reset of port 2. The hub
+     * goes on with the reset, and enables the port at its end, with a
+     * device that answers at address 0. So the next call, for each port,
+     * first waits for that end and disables port 2. The peer fails the test
+     * for a port reset during the reset of a port. */
+    expect("port 2, status read fails in its reset", XUH_Hub_EnumeratePort(&hub, 2, &extra, &none),
+           XUH_ERR_STALL);
+    expect("port 5 after a reset with no known end", XUH_Hub_EnumeratePort(&hub, 5, &extra, &none),
+           XUH_ERR_DISCONNECTED);
+    port_status("port 2, disabled after its reset", 2,
+                XUH_HUB_PORT_POWER | XUH_HUB_PORT_CONNECTION | XUH_HUB_PORT_HIGH_SPEED, 0);
     expect("port 2, stable", XUH_Hub_EnumeratePort(&hub, 2, &extra, &none), XUH_OK);
     expect("device on port 2", none.vendorId, 0x7777);
     pattern_in(&extra, "control IN from port 2", 0x48, 8);

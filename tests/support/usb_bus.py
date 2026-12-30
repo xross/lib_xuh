@@ -157,6 +157,7 @@ class Hub(Device):
         self.status = [0] * len(ports)
         self.change = [0] * len(ports)
         self.reset_reads = [0] * len(ports)
+        self.stall_reset_read = set()   # Port numbers: STALL to the first status read in a port reset
         self.features = []      # ("set" or "clear", feature, port) of each request
         self.hub_descriptor = bytes((9, DESC_HUB, len(ports), 0x09, 0x00, power_good, 100, 0x00, 0xff))
 
@@ -201,6 +202,10 @@ class Hub(Device):
             if index in self.late and self.status[port] & STATUS_POWER:
                 self.late.remove(index)
                 self.connect(port)
+            if self.status[port] & STATUS_RESET and index in self.stall_reset_read:
+                # The request fails. The reset goes on.
+                self.stall_reset_read.remove(index)
+                return None
             if self.status[port] & STATUS_RESET:
                 self.reset_reads[port] += 1
                 if self.reset_reads[port] == 2:
@@ -228,6 +233,10 @@ class Hub(Device):
             self.reset_after_ns.setdefault(index, stable)
             assert stable >= self.stable_ns, \
                 f"Reset of port {index} {stable / 1000:.0f} us after its connection changed"
+            # The hub enables a port at the end of its reset: two devices
+            # could then answer at address 0
+            in_reset = [number + 1 for number, status in enumerate(self.status) if status & STATUS_RESET]
+            assert not in_reset, f"Reset of port {index} during the reset of port {in_reset[0]}"
             self.status[port] = (self.status[port] & ~STATUS_ENABLE) | STATUS_RESET
             self.reset_reads[port] = 0
             if index in self.leaves_in_reset:

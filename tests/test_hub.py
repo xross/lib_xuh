@@ -45,6 +45,8 @@ class HubBus(Bus):
         # The device that the test takes off port 4 comes back just before
         # the driver clears the report of that
         self.hub.reconnect_on_clear = {4: self.on_4}
+        # The first status read in the reset of port 2 fails
+        self.hub.stall_reset_read = {2}
         super().__init__(clock, [self.hub, self.on_1, self.on_3, self.on_4, self.on_5, self.on_6,
                                  self.spare])
 
@@ -65,11 +67,15 @@ class HubBus(Bus):
         resets = [port for kind, feature, port in features if (kind, feature) == ("set", PORT_RESET)]
         # Port 4 two times: the retry. Port 6 one time, before its connection
         # changed, and three times in the second call. Port 4 again when its
-        # device came back.
-        assert resets == [1, 3, 4, 4, 5, 6, 6, 6, 6, 4, 2], f"Port resets: {resets}"
+        # device came back. Port 2 again after the reset in which a status
+        # read failed.
+        assert resets == [1, 3, 4, 4, 5, 6, 6, 6, 6, 4, 2, 2], f"Port resets: {resets}"
         disabled = [port for kind, feature, port in features if (kind, feature) == ("clear", PORT_ENABLE)]
-        assert disabled == [3, 5, 6, 6], f"Ports disabled: {disabled}"
-        assert not self.hub.flaps and not self.hub.reconnect_on_clear, "A port event of the model did not occur"
+        # Port 2 one time, after the end of that reset: a request during
+        # the reset does not keep the hub from enabling the port
+        assert disabled == [3, 5, 6, 6, 2], f"Ports disabled: {disabled}"
+        assert not self.hub.flaps and not self.hub.reconnect_on_clear and not self.hub.stall_reset_read, \
+            "A port event of the model did not occur"
         assert self.on_3.requests == [], f"Requests to the full-speed device: {self.on_3.requests}"
         assert self.on_5.requests == [], f"Requests to the device that left: {self.on_5.requests}"
 
