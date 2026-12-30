@@ -193,9 +193,15 @@ XUH_Status XUH_Hub_EnumeratePort(XUH_Hub *hub, unsigned port, XUH_Host *child, X
          * that connected between the read and the clear has no report now,
          * and no later call would find that it is new. */
         status = XUH_Hub_ClearPortChanges(hub, port, change);
-        if (status != XUH_OK) return status;
-        status = XUH_Hub_GetPortStatus(hub, port, &portStatus, &change);
-        if (status != XUH_OK) return status;
+        if (status == XUH_OK) status = XUH_Hub_GetPortStatus(hub, port, &portStatus, &change);
+        if (status != XUH_OK)
+        {
+            /* A device can be there now, with its report cleared: the next
+             * call has no report then, and must not reset the port before
+             * the connection had its time */
+            wait_ticks(XUH_HUB_CONNECT_TICKS);
+            return status;
+        }
         if (!(portStatus & XUH_HUB_PORT_CONNECTION)) return XUH_ERR_DISCONNECTED;
         change |= XUH_HUB_CHANGE_CONNECTION;
     }
