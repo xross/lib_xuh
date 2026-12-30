@@ -41,7 +41,7 @@ STATUS_CONNECTION, STATUS_ENABLE, STATUS_RESET = 0x0001, 0x0002, 0x0010
 STATUS_POWER, STATUS_LOW_SPEED, STATUS_HIGH_SPEED = 0x0100, 0x0200, 0x0400
 CHANGE_CONNECTION, CHANGE_RESET = 0x0001, 0x0010
 
-SPLIT, NYET, MDATA = 0x78, 0x96, 0x0f
+SPLIT, NYET, MDATA, ERR = 0x78, 0x96, 0x0f, 0x3c
 
 
 def device_descriptor(vendor, product, device_class=0, protocol=0, max_packet_0=64):
@@ -207,6 +207,7 @@ class Hub(Device):
         self.corrupt = 0        # Data packets of a complete-split to send with a bad CRC first
         self.silent_starts = 0      # Start-splits to give no answer first
         self.silent_completes = 0   # Complete-splits to give no answer first: the result is lost
+        self.err_completes = 0      # Complete-splits of control or bulk to answer ERR first: the same
         self.starts = self.nyets = 0
         self.hub_descriptor = bytes((9, DESC_HUB, len(ports), 0x09, 0x00, power_good, 100, 0x00, 0xff))
 
@@ -466,6 +467,12 @@ class Bus(HighSpeedDevice):
             hub.results[key][3] = False
             hub.nyets += 1
             self.handshake(NYET)
+            return
+        if hub.err_completes:
+            # Not an answer that a hub gives for a control or bulk transaction
+            hub.err_completes -= 1
+            del hub.results[key]
+            self.handshake(ERR)
             return
         if not isinstance(result, tuple):
             self.handshake(result)

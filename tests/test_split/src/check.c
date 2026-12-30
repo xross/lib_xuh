@@ -204,6 +204,11 @@ void check_split(chanend c_out[4], chanend c_in[4])
         silence(default_out, default_in, phase);
         expect(what, XUH_InTransfer(split_in, buffer), XUH_XFER_ERR_TIMEOUT);
     }
+    /* ERR is an answer for an interrupt endpoint only. On a bulk slot it
+     * ends the transfer: with no service period, the slot would be tried
+     * again with no end. */
+    silence(default_out, default_in, 4);
+    expect("split IN with ERR from the hub", XUH_InTransfer(split_in, buffer), XUH_XFER_ERR_PROTOCOL);
     /* The slots work afterwards, with the data toggles that they had */
     bulk_out(split_out, "split OUT after the timeouts", 0x70);
     control_out(split_control_out, split_control_in, "queue a packet after the timeouts", REQUEST_QUEUE,

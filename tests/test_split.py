@@ -43,13 +43,18 @@ class SplitBus(Bus):
         the next start-split (wValue 1) or complete-split (wValue 2). The
         full-speed device refuses the transaction of that complete-split, so
         that the lost result changes no data toggle. With wValue 3, the
-        full-speed device sends its bulk IN packet of before one more time."""
+        full-speed device sends its bulk IN packet of before one more time.
+        With wValue 4, the hub answers ERR to the next complete-split that
+        has a result, which the device also refuses."""
         if request[:2] == (VENDOR_OUT, REQUEST_MODEL):
             if request[2] == 1:
                 self.hub.silent_starts = 1
             elif request[2] == 3:
                 self.full.repeat[0x82] = 1
                 self.starts_before_repeat = self.hub.starts
+            elif request[2] == 4:
+                self.hub.err_completes = 1
+                self.full.refuse[0x82] = 1
             else:
                 self.hub.silent_completes = 1
                 self.full.refuse[0x02] = self.full.refuse[0x82] = 1
@@ -77,7 +82,8 @@ class SplitBus(Bus):
         assert full.repeat == {0x82: 0}, "The device did not send a packet again"
         assert hub.starts - self.starts_before_repeat >= 5, \
             f"{hub.starts - self.starts_before_repeat} start-splits after the repeated packet"
-        assert hub.busy == 0 and hub.corrupt == 0 and not hub.silent_starts and not hub.silent_completes, \
+        assert hub.busy == 0 and hub.corrupt == 0 and not hub.silent_starts and not hub.silent_completes and \
+            not hub.err_completes, \
             "A refusal of the hub that the host did not meet"
         # A result that stays in the hub is a start-split with no complete-split
         assert hub.results == {}, f"Results that the host did not collect: {list(hub.results)}"

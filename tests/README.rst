@@ -169,7 +169,8 @@ complete-split, and that no result stays in the hub. The test has start-splits
 that the hub refuses, packets that the device refuses, a complete-split that
 comes before the hub has the result, data with a bad CRC, a STALL, transfers
 to a high-speed device meanwhile, a cancelled transfer, and a hub that gives
-no answer to a start-split or to a complete-split, and a bulk IN packet that
+no answer to a start-split or to a complete-split, an ERR answer to a
+complete-split of a bulk IN, which is an error, and a bulk IN packet that
 the device sends a second time, which the host must drop with no handshake
 before it gets the next packet with a new start-split. The peer also checks that
 each complete-split comes in a later microframe than the split before it.
