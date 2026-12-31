@@ -46,7 +46,8 @@ Features
 * High-speed devices, and full-speed devices on XCORE.AI
 * Blocking and non-blocking packet transfers with a service tick per result
 * Multiple control or bulk transactions per high-speed microframe
-* High-speed isochronous IN and OUT, one transaction per service interval
+* High-speed isochronous IN and OUT, with the two or three transactions per
+  microframe of a high-bandwidth endpoint
 * Timed high-speed ISO packets at specified microframes and offsets from SOF
 * A device address for each channel slot
 * Device enumeration, reporting the interfaces and endpoints of the device
@@ -97,8 +98,8 @@ Known issues
 * Full-speed devices are supported on XCORE.AI only, and low-speed devices
   not at all (`#11 <https://github.com/xross/lib_xuh/issues/11>`__).
 * The full-speed scheduler performs at most seven transactions per frame.
-  Isochronous transfers require high speed. High-bandwidth endpoints and
-  bandwidth reservation are not supported.
+  Isochronous transfers require high speed. Bandwidth reservation is not
+  supported.
 * One device is enumerated, after reset. A device attached later, or
   re-attached, is not detected
   (`#13 <https://github.com/xross/lib_xuh/issues/13>`__).

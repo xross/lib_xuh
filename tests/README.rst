@@ -154,6 +154,23 @@ recovery after size, CRC, PID, handshake and timeout errors. The peer also
 sends a malformed 1056-byte payload. The client checks the buffer guard,
 then rebinds both slots for bulk transfers and checks ACKs and toggles.
 
+``test_hs_iso_hbw`` checks high-bandwidth ISO endpoints with two and three
+transactions in a microframe, with six busy threads at the same three clock
+offsets. For OUT, the peer checks the tokens, the data PIDs (MDATA, then
+DATA0, DATA1 or DATA2 for the number of transactions) and the bytes of each
+transaction, for lengths at each limit and for a transaction size that is
+not a multiple of four. For IN, the peer answers with DATA2, DATA1 and DATA0
+packets of different lengths, also lengths that are not whole words, and the
+client checks that the data is in one piece. The test has data PIDs that are
+out of order, one transaction more than the endpoint has, a transaction with
+too many bytes, a transaction with no answer and a transaction with a bad
+CRC. The peer checks that all the transactions of an interval are in one
+microframe, that the host sends no token after an error, and the gap before
+each token after the first. Timed intervals are at the latest offset that
+``XUH_SubmitIsoAt()`` accepts. Then the client asks for intervals of three
+full transactions at different times in a microframe: the peer checks that
+the host starts none that it cannot complete before the next start of frame.
+
 ``test_interval`` runs at both speeds. One IN slot has a service interval.
 The peer refuses its packet three times, and checks that the host tries again
 only in ticks that are a multiple of the interval, in each of those, and that

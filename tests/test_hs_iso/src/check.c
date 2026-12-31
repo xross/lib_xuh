@@ -43,7 +43,7 @@ void check_iso(chanend c_out[2], chanend c_in[3])
     /* A bulk packet establishes the speed and advances the slot's data PID. */
     expect("bulk OUT", XUH_OutTransfer(out, tx, 4), 0);
     expect("EP0", XUH_ConfigureIsoEndpoint(control, 64, 1), -1);
-    expect("high bandwidth", XUH_ConfigureIsoEndpoint(in, 0x0c00, 1), -1);
+    expect("reserved size", XUH_ConfigureIsoEndpoint(in, 0x1c00, 1), -1);
     expect("empty endpoint", XUH_ConfigureIsoEndpoint(in, 0, 1), -1);
     expect("interval zero", XUH_ConfigureIsoEndpoint(in, 64, 0), -1);
     expect("interval too large", XUH_ConfigureIsoEndpoint(in, 64, 17), -1);

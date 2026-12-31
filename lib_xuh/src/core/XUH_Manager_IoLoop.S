@@ -20,7 +20,7 @@
  *   7 OUT: tail bytes << 5
  *   8 endpoint number
  *   9 ISO service period in microframes (0 for other transfers)
- *  10 ISO maximum payload in bytes
+ *  10 ISO maximum payload of a service interval in bytes
  *  11 client state (idle, asynchronous, blocking or timed)
  *  12 transfer result
  *  13 target tick while timed, then service tick
@@ -33,6 +33,13 @@
  *  20 complete-split token
  *  21 split state: not 0 from a start-split until its complete-split has a result
  *  22 bytes that a complete-split gave with MDATA
+ *  23 ISO maximum payload of one transaction in bytes
+ *  24 ISO transactions in a service interval (1 to 3)
+ *  25 ISO OUT: bytes of the interval after the transaction in progress
+ *     ISO IN: words in the buffer before the transaction in progress
+ *  26 ISO OUT: data PID of the last transaction of the interval
+ *     ISO IN: bytes of the first transaction, and of the second in bits 31:16
+ *  27 ISO: ticks that the transactions after the first need (see the scan)
  *
  * At high speed a byte takes 16.7 ns, so the paths from the device's PID to its
  * first word, round the word loops and from the end of a data packet to the ACK
@@ -49,6 +56,7 @@
 #define USB_PIDn_STALL                  0x1e
 #define USB_PIDn_DATA0                  0xc3
 #define USB_PIDn_DATA1                  0x4b
+#define USB_PIDn_DATA2                  0x87
 #define USB_PIDn_MDATA                  0x0f
 #define USB_PIDn_ERR                    0x3c
 #define DATA_PID_TOGGLE                 0x88    /* DATA0 ^ DATA1 */
@@ -274,6 +282,7 @@ XUH_Out:
     setv        res[r2], r11
     ldap        r11, XUH_OutEnd
     setv        res[r5], r11
+XUH_OutAgain:                           // The next transaction of an ISO interval starts here
     ldc         r9, CRC_POLY
     ldc         r7, CRC_INIT
     ldaw        r11, r4[11]
@@ -545,9 +554,53 @@ XUH_OutSent:
 
 XUH_IsoOutSent:
     syncr       res[r1]                 // ISO ends with the data CRC, no reply
+    ldaw        r10, r4[11]
+    ldaw        r10, r10[11]            // r10: word 22 of the slot
+    ldw         r3, r10[3]              // Bytes of the interval still to send (word 25)
+    bt          r3, XUH_IsoOutNext
     clre
     ldc         r9, 0
     bu          XUH_OutComplete
+
+/* A high-bandwidth interval: the next transaction of up to three. Each one
+ * but the last has the whole words of the endpoint's transaction size and
+ * the PID MDATA. The PID of the last one tells the device their number
+ * (iso_out_transactions() in XUH_EpFun.c makes the same division). Set the
+ * slot for it, as the client did for the first one, and wait for the gap
+ * that a host leaves between two of its packets. r3: bytes left, not 0. */
+XUH_IsoOutNext:
+    gettime     r6                      // The gap starts here
+    ldw         r8, r10[1]              // Bytes in a transaction (word 23)
+    lsu         r11, r8, r3
+    bt          r11, XUH_IsoOutMore
+    mov         r8, r3                  // The last transaction has the rest
+    ldw         r7, r10[4]              // and the PID for the number of transactions (word 26)
+    bu          XUH_IsoOutSet
+XUH_IsoOutMore:
+    shr         r8, r8, 2
+    shl         r8, r8, 2
+    ldc         r7, USB_PIDn_MDATA
+XUH_IsoOutSet:                          // r8: bytes of this transaction, r7: its PID
+    sub         r3, r3, r8
+    stw         r3, r10[3]
+    stw         r7, r4[4]
+    shr         r11, r8, 2
+    ldw         r3, r4[5]               // The transaction before ended at a word boundary
+    ldaw        r3, r3[r11]
+    stw         r3, r4[5]               // End of whole words
+    neg         r11, r11
+    stw         r11, r4[6]              // Negative word count
+    zext        r8, 2
+    shl         r8, r8, 5
+    stw         r8, r4[7]               // Tail bytes << 5
+    ldc         r11, XUH_HS_ISO_GAP_TICKS
+    add         r6, r6, r11
+XUH_IsoOutGap:
+    gettime     r11
+    sub         r11, r11, r6
+    ashr        r11, r11, 32
+    bt          r11, XUH_IsoOutGap
+    bu          XUH_OutAgain
 
 /* ------------------------------------------------------------------------ */
 /* IN: token */
@@ -642,9 +695,9 @@ XUH_IsoInEnd:
     ashr        r11, r9, 32
     bf          r11, XUH_IsoOverflow
     ldc         r11, ISO_BUFFER_WORDS
-    add         r9, r9, r11             // Restore the common word count and base
-    ldw         r6, r4[5]
-    sub         r6, r6, 4
+    add         r9, r9, r11             // Restore the common word count and base:
+    neg         r11, r11                // one word before the buffer of this transaction,
+    ldaw        r6, r6[r11]             // which is not always the buffer of the slot
     bu          XUH_InEnd
 
 XUH_IsoOverflow:
@@ -748,8 +801,8 @@ XUH_InNoWords:                          // A handshake, unless its one word is u
     ldc         r5, USB_PIDn_DATA0
     eq          r5, r5, r7
     bt          r5, XUH_InWordUnread
-    ldw         r5, r4[9]               // No handshakes or DATA1 on single-packet ISO
-    bt          r5, XUH_InProtocol
+    ldw         r5, r4[9]
+    bt          r5, XUH_IsoInNoWords
     ldc         r5, USB_PIDn_NAK
     eq          r5, r5, r7
     bt          r5, XUH_InNak
@@ -763,11 +816,102 @@ XUH_InNoWords:                          // A handshake, unless its one word is u
     sub         r9, r9, -XFER_STALL
     bu          XUH_InComplete
 
-/* ISO has no ACK, toggle or retry. */
+/* ISO has no handshakes. A one-word packet with the PID DATA1 or DATA2 is a
+ * transaction before the last one of a high-bandwidth interval. */
+XUH_IsoInNoWords:
+    ldc         r5, USB_PIDn_DATA1
+    eq          r5, r5, r7
+    bt          r5, XUH_InWordUnread
+    ldc         r5, USB_PIDn_DATA2
+    eq          r5, r5, r7
+    bt          r5, XUH_InWordUnread
+    bu          XUH_InProtocol
+
+/* ISO has no ACK, toggle or retry. A high-bandwidth interval has up to three
+ * transactions, and the PID of each tells how many follow it: DATA2, DATA1
+ * and DATA0, or DATA1 and DATA0, or DATA0 alone. Word 4 of the slot is the
+ * PID that the next transaction must have, or 0 for the first one. Each
+ * transaction after the first is received at the next word boundary in the
+ * buffer: word 25 has the words before it, and the client closes the gaps
+ * (see collect() in XUH_EpFun.c), for which word 26 has the bytes of the
+ * transactions before the last one. An error in a transaction ends the
+ * interval. r7: PID, r9 whole words and r11 trailing bits of a packet with
+ * a good CRC. */
 XUH_IsoInGood:
-    ldc         r10, USB_PIDn_DATA0
-    eq          r10, r10, r7
-    bf          r10, XUH_InProtocol
+    shl         r9, r9, 2
+    shr         r11, r11, 3
+    add         r9, r9, r11
+    sub         r9, r9, 2               // r9: bytes, without the CRC16
+    ldaw        r10, r4[11]
+    ldaw        r10, r10[11]            // r10: word 22 of the slot
+    ldw         r3, r10[1]              // Limit of one transaction (word 23)
+    lsu         r3, r3, r9
+    bt          r3, XUH_IsoTooLarge
+    ldw         r6, r4[4]               // r6: the PID that this transaction must have, or 0
+    ldc         r3, USB_PIDn_DATA0
+    eq          r3, r3, r7
+    bf          r3, XUH_IsoInMore
+    ldc         r3, USB_PIDn_DATA1      // DATA0: the last transaction, but not after DATA2
+    eq          r3, r3, r6
+    bt          r3, XUH_InProtocol
+    ldw         r3, r10[4]              // Add the bytes of the transactions before it
+    mov         r6, r3
+    zext        r6, 16
+    add         r9, r9, r6
+    shr         r3, r3, 16
+    add         r9, r9, r3
+    bu          XUH_Complete
+
+XUH_IsoInMore:
+    ldc         r3, USB_PIDn_DATA1
+    eq          r3, r3, r7
+    bf          r3, XUH_IsoInData2
+    bf          r6, XUH_IsoInFirstOfTwo
+    ldc         r3, USB_PIDn_DATA1
+    eq          r3, r3, r6
+    bf          r3, XUH_InProtocol      // DATA1 where DATA0 must follow
+    ldw         r8, r10[4]              // The second of three
+    shl         r3, r9, 16
+    or          r8, r8, r3
+    ldc         r6, USB_PIDn_DATA0
+    bu          XUH_IsoInNext
+XUH_IsoInFirstOfTwo:
+    ldw         r3, r10[2]              // Transactions of the endpoint (word 24)
+    eq          r3, r3, 1
+    bt          r3, XUH_InProtocol
+    mov         r8, r9
+    ldc         r6, USB_PIDn_DATA0
+    bu          XUH_IsoInNext
+XUH_IsoInData2:
+    ldc         r3, USB_PIDn_DATA2
+    eq          r3, r3, r7
+    bf          r3, XUH_InProtocol      // Not a data PID of an ISO IN
+    bt          r6, XUH_InProtocol      // DATA2 can only be the first
+    ldw         r3, r10[2]
+    eq          r3, r3, 3
+    bf          r3, XUH_InProtocol
+    mov         r8, r9
+    ldc         r6, USB_PIDn_DATA1
+
+/* Send the IN token of the next transaction of the interval. The packet
+ * handlers disabled all events, and XUH_RxPid changed the vector of RXD.
+ * r6: the PID that it must have, r8: the bytes of the transactions so far
+ * (word 26), r9: the bytes of this one, r10: word 22 of the slot. */
+XUH_IsoInNext:
+    stw         r6, r4[4]
+    stw         r8, r10[4]
+    add         r9, r9, 3
+    shr         r9, r9, 2
+    ldw         r3, r10[3]              // Words in the buffer before this transaction (word 25)
+    add         r3, r3, r9
+    stw         r3, r10[3]
+    eeu         res[r2]                 // For the response timeout
+    ldw         r5, dp[flag1_port]
+    ldap        r11, XUH_RxPid
+    setv        res[r0], r11
+    ldw         r6, r4[5]
+    ldaw        r6, r6[r3]              // The buffer of the next transaction
+    bu          XUH_IsoIn
 
 /* r9 whole words and r11 trailing bits (including CRC16), or error and 0.
  * Give the scheduler a single result for either transfer direction. */
@@ -778,11 +922,7 @@ XUH_InComplete:
     shr         r11, r11, 3
     add         r9, r9, r11
     sub         r9, r9, 2               // Exclude CRC16
-    ldw         r3, r4[9]
-    bf          r3, XUH_Complete
-    ldw         r3, r4[10]
-    lsu         r3, r3, r9
-    bf          r3, XUH_Complete
+    bu          XUH_Complete
 XUH_IsoTooLarge:
     ldc         r9, 0
     sub         r9, r9, -XFER_SIZE

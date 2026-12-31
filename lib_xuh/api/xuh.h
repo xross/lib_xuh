@@ -107,14 +107,44 @@ int XUH_ConfigureSplit(XUH_Ep ep, unsigned hubAddress, unsigned hubPort);
 int XUH_ConfigureInterruptEndpoint(XUH_Ep ep, unsigned interval);
 
 /* Configure an idle, bound high-speed ISO slot after enumeration. Pass the
- * endpoint descriptor's wMaxPacketSize and bInterval. Only one DATA0 packet
- * per service interval is supported. Returns 0 on success, -1 for an invalid
- * slot, speed or descriptor. Use the normal IN or OUT call for each packet. */
+ * endpoint descriptor's wMaxPacketSize and bInterval. Returns 0 on success,
+ * -1 for an invalid slot, speed or descriptor. Use the normal IN or OUT call
+ * for the data of each service interval.
+ *
+ * A high-bandwidth endpoint has two or three transactions in a microframe:
+ * bits 12 and 11 of wMaxPacketSize have their number after the first, and
+ * bits 10 to 0 the bytes of one transaction. One call then sends or receives
+ * the data of all the transactions of a service interval, and the host puts
+ * them in one microframe:
+ *
+ * - OUT: the length can be up to the bytes of all the transactions. Each
+ *   transaction but the last has the bytes of one transaction, with the PID
+ *   MDATA. The last one has the rest, with the PID DATA0, DATA1 or DATA2 for
+ *   one, two or three transactions. If the bytes of one transaction are not
+ *   a multiple of four, each transaction but the last has the largest
+ *   multiple of four that is less, and the longest length is less by that
+ *   difference for each of them.
+ * - IN: the host sends IN tokens until the device answers with DATA0. The
+ *   device starts with DATA2 for three transactions and DATA1 for two. The
+ *   result is the bytes of all of them. A PID that is out of that order, or
+ *   more transactions than the endpoint has, gives XUH_XFER_ERR_PROTOCOL. A
+ *   transaction with more bytes than the endpoint has gives
+ *   XUH_XFER_ERR_SIZE. After an error the host sends no more tokens in that
+ *   microframe.
+ *
+ * A call that is not timed (see XUH_SubmitIsoAt()) starts an interval only
+ * when the rest of the microframe has the time for all its transactions.
+ * If not, the interval waits for the next microframe of the endpoint. */
 int XUH_ConfigureIsoEndpoint(XUH_Ep ep, unsigned maxPacketSize, unsigned interval);
 
 /* The receiver copies a packet before it can check its length. Provide room
  * for a full high-speed packet and the CRC even for a small feedback endpoint. */
 #define XUH_ISO_IN_BUFFER_BYTES (1024 + 4)
+
+/* The same for a high-bandwidth endpoint, from its wMaxPacketSize: room for a
+ * full packet in each transaction. For an endpoint with one transaction this
+ * is XUH_ISO_IN_BUFFER_BYTES. */
+#define XUH_ISO_IN_BUFFER_BYTES_FOR(maxPacketSize) (((((maxPacketSize) >> 11) & 3) + 1) * 1024 + 4)
 
 /* Submit one packet without waiting. Return 0 if accepted, otherwise a
  * negative XUH_XFER_ERR_ code. Use one client per slot. The buffer rules
@@ -128,14 +158,20 @@ int XUH_SubmitSetup(XUH_Ep ep, unsigned char buffer[8]);
  * Read once to plan a sequence; the counter wraps modulo 2^32. */
 unsigned XUH_GetNextTick(void);
 
-/* Queue one high-speed ISO packet for a specific service tick. offset is in
+/* Queue the data of one high-speed ISO service interval for a specific
+ * service tick. offset is in
  * 10 ns reference ticks from the nominal SOF deadline (default maximum
  * 11300 minus twice the OUT length or twice the IN endpoint maximum, and
- * minus 17 for each connected slot after the eighth).
+ * minus 17 for each connected slot after the eighth). For a high-bandwidth
+ * endpoint the IN maximum is that of all its transactions, and the maximum
+ * offset is less by 700 for each transaction after the first: for OUT, those
+ * that the length needs, and for IN, those of the endpoint.
  * Keep the word-aligned buffer reserved until the result is collected.
  * Round OUT storage up to whole words, with at least one readable word
  * even for zero bytes. IN requires
- * length zero and XUH_ISO_IN_BUFFER_BYTES of storage. OUT takes a byte count.
+ * length zero and XUH_ISO_IN_BUFFER_BYTES of storage
+ * (XUH_ISO_IN_BUFFER_BYTES_FOR() for a high-bandwidth endpoint). OUT takes
+ * a byte count.
  * Submit all slots before their SOF, less than 2^31 microframes ahead, with
  * space between offsets for the preceding packet and a slot scan. Ordinary
  * traffic can delay admission. A control or bulk packet that the device
@@ -182,7 +218,8 @@ unsigned XUH_GetTransferTick(XUH_Ep ep);
 
 /* Receive one packet into `buffer` and return its length in bytes, or a
  * negative XUH_XFER_ERR_ code. `buffer` must be word aligned and hold
- * XUH_ISO_IN_BUFFER_BYTES for ISO, otherwise the endpoint's maximum packet
+ * XUH_ISO_IN_BUFFER_BYTES for ISO (XUH_ISO_IN_BUFFER_BYTES_FOR() for a
+ * high-bandwidth endpoint), otherwise the endpoint's maximum packet
  * size plus 4 bytes. An interrupt slot with split transactions needs the
  * maximum packet size plus 8 bytes: the hub can give the data in two parts
  * (see XUH_ConfigureInterruptEndpoint()). This is the same for each call

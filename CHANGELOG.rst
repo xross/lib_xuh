@@ -10,6 +10,10 @@ UNRELEASED
     behind a hub, one at a time and all at the same time
   * ADDED:     Full-speed devices on XCORE.AI: a device that does not answer
     the reset with a high-speed chirp is run at full speed
+  * ADDED:     High-bandwidth ISO endpoints: XUH_ConfigureIsoEndpoint() takes
+    the transactions of the endpoint from wMaxPacketSize, and one call sends
+    or receives the data of the two or three transactions of a microframe.
+    XUH_ISO_IN_BUFFER_BYTES_FOR() gives the size of the IN buffer
   * ADDED:     Hub class driver (xuh_hub.h): port power, port reset, port
     status, status change reports and the enumeration of the high-speed
     devices behind a high-speed hub, with a new port reset and a new try

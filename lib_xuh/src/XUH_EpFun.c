@@ -16,6 +16,9 @@ extern unsigned xuh_scanExtraTicks;
 #define PID_SETUP 0x2du
 #define PID_SPLIT 0x78u
 #define DATA0 0xc3u
+#define DATA1 0x4bu
+#define DATA2 0x87u
+#define MDATA 0x0fu
 #define DATA_PID_TOGGLE 0x88u
 
 unsigned XUH_GetDeviceSpeed(void)
@@ -127,15 +130,48 @@ int XUH_ConfigureInterruptEndpoint(XUH_Ep ep, unsigned interval)
 int XUH_ConfigureIsoEndpoint(XUH_Ep ep, unsigned maxPacketSize, unsigned interval)
 {
     XUH_ep_info *info = (XUH_ep_info *)ep;
-    /* Check the raw wMaxPacketSize so high-bandwidth encodings are rejected. */
+    /* wMaxPacketSize: the bytes of one transaction in bits 10:0, and the
+     * transactions of a high-bandwidth endpoint after the first in bits
+     * 12:11. The other values are reserved. */
+    unsigned size = maxPacketSize & 0x7ffu;
+    unsigned transactions = ((maxPacketSize >> 11) & 3u) + 1;
     if (!ep || info->state != XUH_SLOT_IDLE || !info->ep_addr || info->split_start ||
-        XUH_GetDeviceSpeed() != XUH_SPEED_HIGH ||
-        !maxPacketSize || maxPacketSize > 1024 || !interval || interval > 16) return -1;
+        XUH_GetDeviceSpeed() != XUH_SPEED_HIGH || (maxPacketSize >> 13) || transactions > 3 ||
+        !size || size > 1024 || !interval || interval > 16)
+    {
+        return -1;
+    }
     info->data_pid = DATA0;
     info->poll_period = 0;
     info->iso_period = 1u << (interval - 1);
-    info->iso_max_bytes = maxPacketSize;
+    info->iso_txn_bytes = size;
+    info->iso_txns = transactions;
+    /* The I/O loop sends from a word boundary, so each OUT transaction but
+     * the last has the whole words of the size. */
+    info->iso_max_bytes = info->is_in ? transactions * size : (transactions - 1) * (size & ~3u) + size;
+    info->iso_reserve = (transactions - 1) * (2 * size + XUH_HS_ISO_NEXT_TICKS);
     return 0;
+}
+
+/* The transactions of an ISO OUT interval of `length` bytes. `*first` gets
+ * the bytes of the first one. Each transaction but the last has the whole
+ * words of the endpoint's size: XUH_IsoOutNext in the I/O loop makes the
+ * same division. */
+static unsigned iso_out_transactions(const XUH_ep_info *info, unsigned length, unsigned *first)
+{
+    unsigned size = info->iso_txn_bytes;
+    unsigned transactions = 1;
+    *first = length;
+    while (length > size)
+    {
+        if (transactions == 1)
+        {
+            *first = size & ~3u;
+        }
+        length -= size & ~3u;
+        transactions++;
+    }
+    return transactions;
 }
 
 /* The ready word is the handoff between two cores on the same tile.
@@ -152,10 +188,31 @@ static int submit(XUH_ep_info *info, unsigned char buffer[], unsigned length,
     if (in) {
         info->token = make_token(info, PID_IN);
         info->buffer_addr = (unsigned)buffer;
+        if (info->iso_period)
+        {
+            /* The first transaction of the interval: any PID that the number
+             * of transactions permits, at the start of the buffer */
+            info->data_pid = 0;
+            info->iso_left = 0;
+            info->iso_parts = 0;
+        }
     } else {
         if (setup && (info->ep_addr || length != 8)) return XUH_XFER_ERR_INVALID;
         if (info->iso_period && length > info->iso_max_bytes) return XUH_XFER_ERR_SIZE;
         if (setup) info->data_pid = DATA0;
+        if (info->iso_period)
+        {
+            /* The I/O loop sends the first transaction from these words,
+             * and sets them for each one after it. The PID of the last
+             * transaction gives their number. */
+            static const unsigned char last_pid[] = {DATA0, DATA1, DATA2};
+            unsigned first;
+            unsigned transactions = iso_out_transactions(info, length, &first);
+            info->iso_parts = last_pid[transactions - 1];
+            info->iso_left = length - first;
+            info->data_pid = transactions > 1 ? MDATA : DATA0;
+            length = first;
+        }
         info->token = make_token(info, setup ? PID_SETUP : PID_OUT);
         info->buffer_addr = (unsigned)buffer + (length & ~3u);
         info->word_length = 0u - (length >> 2);
@@ -180,6 +237,19 @@ static int collect(XUH_ep_info *info)
     if (result > 0 && (first & 3u)) {
         unsigned char *buffer = (unsigned char *)info->buffer_addr;
         memmove(buffer + first, buffer + ((first + 3u) & ~3u), (unsigned)result - first);
+    }
+    /* An ISO interval of more than one transaction: each transaction is at
+     * the next word boundary after the one before. Close the gaps, if a
+     * length is not a whole number of words. With two transactions the
+     * second length is 0, and the rest is moved as the third. */
+    unsigned parts = info->iso_period && info->is_in ? info->iso_parts : 0;
+    if (result > 0 && (parts & 0x00030003u))
+    {
+        unsigned char *buffer = (unsigned char *)info->buffer_addr;
+        unsigned one = parts & 0xffffu, two = parts >> 16;
+        unsigned char *from = buffer + ((one + 3u) & ~3u);
+        memmove(buffer + one, from, two);
+        memmove(buffer + one + two, from + ((two + 3u) & ~3u), (unsigned)result - one - two);
     }
     info->state = XUH_SLOT_IDLE;
     return result;
@@ -218,10 +288,19 @@ int XUH_SubmitIsoAt(XUH_Ep ep, unsigned char buffer[], unsigned length,
     if (!buffer || ((unsigned)buffer & 3u)) return XUH_XFER_ERR_INVALID;
     if (length > info->iso_max_bytes) return XUH_XFER_ERR_SIZE;
     /* A stuffed byte takes at most 19.45 ns on average. Keep the same
-     * overhead and timeout margins as the ordinary high-speed scan. */
-    unsigned bytes = info->is_in ? info->iso_max_bytes : length;
+     * overhead and timeout margins as the ordinary high-speed scan. All the
+     * transactions of the interval must come before the next start of
+     * frame. */
+    unsigned bytes = info->iso_max_bytes;
+    unsigned transactions = info->iso_txns;
+    if (!info->is_in)
+    {
+        unsigned first;
+        bytes = length;
+        transactions = iso_out_transactions(info, length, &first);
+    }
     unsigned reserve = 2 * bytes + XUH_HS_RESPONSE_TIMEOUT_TICKS + XUH_HS_OVERHEAD_TICKS +
-                       xuh_scanExtraTicks;
+                       (transactions - 1) * XUH_HS_ISO_NEXT_TICKS + xuh_scanExtraTicks;
     if (reserve >= XUH_TICK || offset > XUH_TICK - reserve) return XUH_XFER_ERR_INVALID;
     info->tick = tick;
     info->offset = offset;

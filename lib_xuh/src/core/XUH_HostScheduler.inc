@@ -3,8 +3,9 @@
  * At high speed, keep serving ready slots while another transaction fits.
  * At full speed, serve at most one slot per eligible tick. Completion posts
  * the result in the slot. Only a blocking client needs a channel notification.
- * ISO uses the same deferred bitmap to limit service to one packet per slot
+ * ISO uses the same deferred bitmap to limit service to one interval per slot
  * in each eligible microframe, even when the client immediately re-arms it.
+ * The up to three transactions of a high-bandwidth interval are one turn.
  *
  * r0, r1 and r2 remain the RXD port, TXD port and timer throughout.
  * r4 identifies the selected endpoint until the transaction ends.
@@ -212,8 +213,29 @@ XUH_ScanNotCancelled:
     sub         r10, r10, 1
     and         r11, r11, r10
     bt          r11, XUH_ScanSkip
-    or          r3, r3, r9
+    or          r3, r3, r9              // Served or not, this is its turn in this tick
     stw         r3, sp[SP_DEFERRED]
+
+    /* A high-bandwidth interval has up to three transactions, and all of
+     * them must come before the next start of frame. XUH_HsRescan kept the
+     * time for one. If the rest of the tick has no time for the others
+     * (word 27), the slot waits for its next interval: it is not started
+     * and then cut short. This takes four instructions for an endpoint
+     * with one transaction. */
+    ldaw        r10, r4[11]
+    ldaw        r10, r10[11]
+    ldw         r10, r10[5]             // Ticks for the transactions after the first (word 27)
+    bf          r10, XUH_ScanFound
+    ldw         r8, sp[SP_NEXT_TIME]
+    gettime     r11
+    sub         r8, r8, r11
+    sub         r8, r8, r10
+    ldc         r10, HS_RESERVE_TICKS
+    sub         r8, r8, r10
+    ldw         r10, dp[xuh_scanExtraTicks]
+    sub         r8, r8, r10
+    ashr        r8, r8, 32
+    bt          r8, XUH_ScanSkip
     bu          XUH_ScanFound
 
 /* A timed slot has already been checked for interval alignment. Compare

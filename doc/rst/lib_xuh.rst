@@ -458,9 +458,9 @@ descriptor ``desc`` of type ``XUH_EndpointInfo``:
         /* A zero-length packet is valid. A negative result is an error. */
     }
 
-``XUH_ConfigureIsoEndpoint()`` accepts payloads of 1 to 1024 bytes and
-``bInterval`` from 1 to 16. It returns -1 for invalid settings, endpoint 0,
-full speed or a high-bandwidth descriptor. Calling ``XUH_SetEndpointAddress()``
+``XUH_ConfigureIsoEndpoint()`` accepts payloads of 1 to 1024 bytes in a
+transaction and ``bInterval`` from 1 to 16. It returns -1 for invalid
+settings, endpoint 0 or full speed. Calling ``XUH_SetEndpointAddress()``
 on an idle slot restores non-ISO transfers.
 
 Submit one packet per call. The host can serve a ready ISO slot once every
@@ -482,6 +482,46 @@ non-blocking calls to service multiple endpoints from one client task.
   above the configured limit, ``XUH_XFER_ERR_PROTOCOL`` for a wrong data
   PID or handshake, or ``XUH_XFER_ERR_TIMEOUT`` for no reply to IN.
   ``XUH_Host_TransferStatus()`` maps CRC and size errors to ``XUH_ERR_IO``.
+
+High-bandwidth endpoints
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+A high-bandwidth endpoint has two or three transactions in a microframe.
+Bits 12 and 11 of its ``wMaxPacketSize`` give the number of transactions
+after the first, and bits 10 to 0 give the bytes of one transaction.
+``XUH_ConfigureIsoEndpoint()`` reads both from the descriptor value. One
+call then sends or receives the data of a complete service interval, and
+the host puts all its transactions in one microframe:
+
+.. code-block:: c
+
+    static uint32_t data[XUH_ISO_IN_BUFFER_BYTES_FOR(desc.maxPacketSize) / sizeof(uint32_t)];
+    if (XUH_ConfigureIsoEndpoint(in, desc.maxPacketSize, desc.interval) == 0) {
+        int bytes = XUH_InTransfer(in, (unsigned char *)data);
+    }
+
+* ``XUH_OutTransfer()`` accepts a length up to the bytes of all the
+  transactions. Each transaction but the last has the bytes of one
+  transaction and the PID MDATA. The last transaction has the remaining
+  bytes, and its PID is DATA0, DATA1 or DATA2 for one, two or three
+  transactions. The I/O loop sends each transaction from a word boundary. If
+  the bytes of one transaction are not a multiple of four, each transaction
+  but the last has the largest multiple of four that is less. The longest
+  length is then less by that difference for each of these transactions.
+* ``XUH_InTransfer()`` sends IN tokens until the device answers with DATA0.
+  The device starts with DATA2 when it has three transactions and with DATA1
+  when it has two. The result is the number of bytes of all the
+  transactions, in one piece at the start of the buffer. Provide a buffer of
+  ``XUH_ISO_IN_BUFFER_BYTES_FOR(wMaxPacketSize)`` bytes.
+* A data PID that is out of this order, or more transactions than the
+  endpoint has, gives ``XUH_XFER_ERR_PROTOCOL``. A transaction with more
+  bytes than the endpoint permits gives ``XUH_XFER_ERR_SIZE``. After an error
+  in a transaction, the host sends no more tokens to the endpoint in that
+  microframe.
+* The host starts an interval only when the remaining time in the microframe
+  is sufficient for all its transactions. If the time is not sufficient, the
+  interval waits for the next microframe of the endpoint. For
+  ``XUH_SubmitIsoAt()`` the latest offset is earlier for the same reason.
 
 Host scheduling and transaction execution
 -----------------------------------------
