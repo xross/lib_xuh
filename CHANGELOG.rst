@@ -35,6 +35,9 @@ UNRELEASED
   * ADDED:     XUH_SubmitIn(), XUH_SubmitOut(), XUH_SubmitSetup() and
     XUH_PollTransfer() for one outstanding packet per slot. XUH_GetTransferTick()
     reports the tick of the final transaction
+  * CHANGED:   At high speed, a control or bulk packet that the device refused
+    is tried again in the same microframe after 10 us (XUH_HS_RETRY_TICKS),
+    not in the next microframe
   * CHANGED:   Blocking and non-blocking calls share the same packet submission
     and result handling. Blocking calls still suspend the client core
   * CHANGED:   Channel slots are served round robin, and OUT slot 3 is served
