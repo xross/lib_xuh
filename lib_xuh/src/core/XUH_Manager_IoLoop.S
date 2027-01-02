@@ -103,7 +103,7 @@
 #endif
 
 /* Stack frame */
-#define STACKWORDS                      22
+#define STACKWORDS                      24
 #define SP_NEXT_TIME                    8       /* Of the next tick */
 #define SP_FULL_SPEED                   9
 #define SP_RESPONSE_TIMEOUT             10
@@ -117,6 +117,8 @@
 #define SP_TIMED_BIT                    18
 #define SP_SLOT_BIT                     19      /* Of the slot in the transaction */
 #define SP_SLEEPING                     20      /* Interrupt slots that wait for their tick */
+#define SP_REFUSED                      21      /* Deferred slots to try again in this tick */
+#define SP_RETRY_TIME                   22      /* When to try them again */
 
 .globl XUH_IoLoop.nstackwords
 .globl XUH_IoLoop.maxthreads
@@ -164,6 +166,7 @@ XUH_StoreTimes:
     ldc         r11, 0
     stw         r11, sp[SP_SCAN]
     stw         r11, sp[SP_SLEEPING]
+    stw         r11, sp[SP_REFUSED]
     ldc         r11, XUH_RESET_RECOVERY_TICKS
     stw         r11, sp[SP_RECOVER]
 

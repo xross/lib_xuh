@@ -17,9 +17,30 @@
 #define HS_RESERVE_TICKS    (2000 + XUH_HS_RESPONSE_TIMEOUT_TICKS + XUH_HS_OVERHEAD_TICKS)
 #define HS_RESCAN_TICKS     400         /* Sleep 4 us when no slot is ready */
 
-/* A NAK, bad CRC or repeated packet leaves the slot ready. Skip just this
- * slot for the rest of the tick. A slot with a service period then sleeps
- * until a tick that is a multiple of the period: see XUH_Schedule. */
+/* The retry time in a tick. A time of a tick or more has the effect of a
+ * tick, because each tick starts with no slot refused, and ldc cannot load
+ * a value of more than 16 bits. */
+#if XUH_HS_RETRY_TICKS > XUH_TICK
+#define HS_RETRY_TICKS      XUH_TICK
+#else
+#define HS_RETRY_TICKS      XUH_HS_RETRY_TICKS
+#endif
+
+/* A NAK, bad CRC or repeated packet leaves the slot ready. Defer just this
+ * slot, so that the others get their turn. A slot with a service period then
+ * sleeps until a tick that is a multiple of the period: see XUH_Schedule.
+ * Any other slot is refused: at high speed the scan lets the refused slots
+ * try again together, when it finds no other slot ready and no timed
+ * transfer to arm (see XUH_ScanSkip), and XUH_HS_RETRY_TICKS or more after
+ * the last time that one was added to them. No slot is thus tried again
+ * sooner than that after its own refusal in the same tick. XUH_Schedule lets
+ * all the refused slots try again at the start of each tick, so the time is
+ * not kept from one tick to the next: the time since a refusal is then
+ * HS_RESERVE_TICKS less the transaction that was refused, which can be a
+ * long OUT packet. The time is for the slot, not the device: a slot that was
+ * let through can be tried less than that after a later refusal of another
+ * slot, and a refusal of a slot with a service period does not move the
+ * time. At full speed a slot gets one try in a tick. */
 XUH_Pending:
     ldw         r7, sp[SP_SLOT_BIT]
     ldw         r3, sp[SP_DEFERRED]
@@ -27,7 +48,16 @@ XUH_Pending:
     stw         r3, sp[SP_DEFERRED]
     ldaw        r10, r4[11]
     ldw         r10, r10[6]             // Service period (word 17)
-    bf          r10, XUH_EndTurn
+    bt          r10, XUH_PendingSleep
+    ldw         r10, sp[SP_REFUSED]
+    or          r10, r10, r7
+    stw         r10, sp[SP_REFUSED]
+    gettime     r11
+    ldc         r6, HS_RETRY_TICKS
+    add         r11, r11, r6
+    stw         r11, sp[SP_RETRY_TIME]
+    bu          XUH_EndTurn
+XUH_PendingSleep:
     ldw         r10, sp[SP_SLEEPING]
     or          r10, r10, r7
     stw         r10, sp[SP_SLEEPING]
@@ -110,6 +140,8 @@ XUH_WakeSkip:
     stw         r3, sp[SP_SLEEPING]
 XUH_Woken:
     stw         r3, sp[SP_DEFERRED]
+    ldc         r10, 0
+    stw         r10, sp[SP_REFUSED]
     ldw         r10, sp[SP_FULL_SPEED]
     bt          r10, XUH_Scan
 
@@ -127,6 +159,8 @@ XUH_HsRescan:
     ashr        r6, r6, 32
     bt          r6, XUH_RestoreTick
     ldw         r3, sp[SP_DEFERRED]
+
+    /* The refused slots stay deferred here: XUH_ScanSkip lets them through. */
 
 XUH_Scan:
     ldc         r10, XUH_TICK
@@ -194,11 +228,49 @@ XUH_ScanSkip:
     lsu         r8, r10, r11
     bt          r8, XUH_ArmTimed
 
+    /* A complete scan found no slot ready and no timed transfer to arm. Let
+     * the refused slots try again now, when their time has come, and not
+     * before such a scan. A timed transfer is armed only here, so a slot
+     * that is tried again while one waits can take its time, which gives
+     * XFER_MISSED. Without the retry time a refused slot stayed deferred
+     * for the tick, and the timed transfer was armed: this keeps that, for
+     * each order of the slots in the scan. The other slots also get their
+     * turn before a slot that was refused. This takes two instructions when
+     * no slot is refused. r3: the deferred slots. */
+    ldw         r10, sp[SP_REFUSED]
+    bf          r10, XUH_ScanSleep
+    gettime     r11
+    ldw         r6, sp[SP_RETRY_TIME]
+    sub         r6, r11, r6
+    ashr        r6, r6, 32
+    bt          r6, XUH_ScanSleepRetry  // Not yet
+    andnot      r3, r10
+    stw         r3, sp[SP_DEFERRED]
+    ldc         r10, 0
+    stw         r10, sp[SP_REFUSED]
+    bu          XUH_HsRescan            // Is there time in this tick?
+
+    /* Refused slots wait for their retry time. Scan again at that time, if
+     * it comes before the usual time: a retry that is due must not wait for
+     * the rest of the sleep, which can take it past the last time for a
+     * transaction in this tick. r11: the time now. */
+XUH_ScanSleepRetry:
+    ldw         r6, sp[SP_RETRY_TIME]
+    ldc         r7, HS_RESCAN_TICKS
+    add         r7, r11, r7
+    sub         r10, r6, r7
+    ashr        r10, r10, 32
+    bt          r10, XUH_ScanSleepUntil // The retry time is the sooner one
+    mov         r6, r7
+    bu          XUH_ScanSleepUntil
+
     /* A client may still be preparing its next packet. The admission
      * check above leaves more than a scan and this delay before the SOF. */
+XUH_ScanSleep:
     gettime     r6
     ldc         r7, HS_RESCAN_TICKS
     add         r6, r6, r7
+XUH_ScanSleepUntil:
     setd        res[r2], r6
     ldap        r11, XUH_HsRescan
     setv        res[r2], r11
