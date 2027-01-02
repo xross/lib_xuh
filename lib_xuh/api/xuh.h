@@ -107,8 +107,11 @@ unsigned XUH_GetNextTick(void);
  * length zero and XUH_ISO_IN_BUFFER_BYTES of storage. OUT takes a byte count.
  * Submit all slots before their SOF, less than 2^31 microframes ahead, with
  * space between offsets for the preceding packet and a slot scan. Ordinary
- * traffic can delay admission. Poll as usual; a missed deadline is an error,
- * never a transmission in a later microframe. */
+ * traffic can delay admission. A control or bulk packet that the device
+ * refused in a microframe is not tried again in that microframe while a
+ * timed packet of it waits. In the next microframe that packet is ordinary
+ * traffic again. Poll as usual; a missed deadline is an error, never a
+ * transmission in a later microframe. */
 int XUH_SubmitIsoAt(XUH_Ep ep, unsigned char buffer[], unsigned length,
                     unsigned tick, unsigned offset);
 

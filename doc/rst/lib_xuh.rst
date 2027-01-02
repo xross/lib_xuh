@@ -127,6 +127,24 @@ most one transaction. At both speeds:
   application uses channel ends on the USB tile itself. At high speed, each
   slot after the eighth adds 170 ns to the time that the host keeps free
   before the next start of frame, for the longer scan of the slots.
+* A control or bulk packet that the device refuses with NAK stays active, and
+  the other slots get their turn first. At high speed the host tries it again
+  in the same microframe, but not sooner than 10 µs after it was refused
+  (``XUH_HS_RETRY_TICKS``), because a device is often ready a few microseconds
+  late. When more than one control or bulk slot is refused, the host tries
+  them again together, 10 µs after the last of those refusals. The time is
+  kept only in a microframe, and a try in the same microframe needs the time
+  for one more transaction before the last 32 µs of it, in which the host
+  starts no control, bulk or interrupt transaction (a timed ISO packet can be
+  later). Each microframe starts with no slot refused, so a slot that was
+  refused near the end of a microframe is tried again at the start of the
+  next one: about 20 µs later or more, because the refused transaction can be
+  a long OUT packet. In the microframe of its refusal, the host tries a
+  refused packet again only when no other slot is ready and no timed ISO
+  packet of the microframe waits (``XUH_SubmitIsoAt()``): the retry could
+  take the time of that packet. In the next microframe the packet is ordinary
+  traffic again, which can delay a timed packet. At full speed it tries again
+  in the next tick.
 * The host checks the CRC16 of each received data packet. For control and
   bulk transfers it retries a packet with a bad CRC. For isochronous (ISO)
   transfers it reports the error to the client.
@@ -249,8 +267,9 @@ other active. Do not use ``XUH_PollTransfer()`` on these transfers.
 Interrupt endpoints
 -------------------
 
-By default a transfer that the device answers with NAK is tried again in the
-next tick. That is correct for control and bulk endpoints. An interrupt
+By default a transfer that the device answers with NAK is tried again as soon
+as the transport permits: see `Transport`_. That is correct for control and
+bulk endpoints. An interrupt
 endpoint has a service interval, ``bInterval`` in its descriptor, and its
 device usually answers NAK until it has something to send.
 ``XUH_ConfigureInterruptEndpoint()`` gives a bound slot that interval. A
