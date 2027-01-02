@@ -52,7 +52,8 @@ transfer after each error checks that the transport recovers.
 with the same endpoint numbers. The peer checks the address in every token and
 the data toggle of each slot. It also checks control transfers on slots other
 than slot 0, to address 0 and then to a new address, while it answers an IN
-from the other device with NAK.
+from the other device with NAK. It checks that the host tries that IN again
+in the microframe of a refusal, and not sooner than 10 µs after it.
 
 ``test_async`` uses one polling client and five busy threads. With the
 manager, this gives seven active threads (85.7 MIPS each). The test runs at
@@ -63,6 +64,10 @@ error, checks feedback in microframe eight, and NAKs a bulk OUT once. The
 client leaves the bulk result unread during duplex traffic, checks the
 original service tick, and switches back to blocking OUT with the next
 data PID. The peer then checks that an expired ISO request sends no token.
+At the end the peer refuses a bulk OUT packet of 512 bytes each time, and the
+client queues two timed ISO packets 8 µs apart in one microframe: the peer
+checks that both are at their offsets, so the host did not try the bulk
+packet again between them.
 It checks a request with insufficient timer lead time, followed by timed
 ISO pairs in both orders (20 and 60 µs, then 20 and 112.04 µs). The
 UTMI tolerance is 500 ns. A 48-byte IN request one reference tick beyond
@@ -104,8 +109,9 @@ transfer is tried at once, and that a slot bound again has no interval.
 on one slot, and checks that transfers on the last OUT and IN slots still get
 their turn. It checks the reset recovery period (shortened to 1 ms in this
 build). At high speed, the peer also refuses the first packet on the last OUT
-slot. It checks that both slots wait until the next microframe to retry and
-that other transfers can complete in a microframe with a NAK. At full speed
+slot. It checks that a refused slot is tried again in the same microframe,
+but not sooner than 10 µs after the refusal, and that other transfers can
+complete in a microframe with a NAK. At full speed
 it checks at most one transaction per tick and none in the last tick of a frame.
 ``test_slots_14`` is the same application with seven slots in each direction,
 at high speed: the transfers are then on the seventh slots. It also checks

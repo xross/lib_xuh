@@ -1,3 +1,5 @@
+from collections import Counter
+
 import Pyxsim
 import pytest
 from Pyxsim.testers import ComparisonTester
@@ -67,6 +69,42 @@ class AsyncDevice(HighSpeedDevice):
                     assert self.receive(10) == data_packet(DATA0, bytes([9]) + bytes(47))
                 else:
                     self.send(data_packet(DATA0, bytes(48)))
+        # A bulk OUT packet of 512 bytes, which is refused each time, and two
+        # timed packets 8 us apart in one microframe. The bulk packet takes
+        # 10 us: the host must not try it again between the two.
+        refused = data_packet(DATA0, bytes(i & 0xff for i in range(512)))
+        refused_ticks, timed, refused_in_tick = set(), [], Counter()
+        while True:
+            packet = self.next_token()
+            if packet == bulk:
+                assert self.receive(10) == refused
+                if len(timed) == 2:
+                    # After the timed packets the host tries the bulk packet
+                    # again in the same microframe: it has time for it
+                    assert self.tokens[-1][0] == timed[0][0], \
+                        f"Bulk packet tried again in tick {self.tokens[-1][0]}, not {timed[0][0]}"
+                    self.send(bytes([ACK]))
+                    break
+                refused_ticks.add(self.tokens[-1][0])
+                refused_in_tick[self.tokens[-1][0]] += 1
+                self.send(bytes([NAK]))
+                continue
+            assert len(timed) < 2 and packet == (playback, capture)[len(timed)], \
+                f"Unexpected packet {packet.hex()} after {len(timed)} timed packets"
+            timed.append(self.tokens[-1])
+            if packet == playback:
+                # The bulk packet was refused in this microframe before
+                assert timed[0][0] in refused_ticks, f"No refused bulk packet in tick {timed[0][0]}"
+                assert self.receive(10) == data_packet(DATA0, bytes([9]) + bytes(47))
+            else:
+                # One time, and not again before the two timed packets: a
+                # short retry could also leave them at their offsets
+                assert refused_in_tick[timed[0][0]] == 1, \
+                    f"{refused_in_tick[timed[0][0]]} refused bulk packets before the timed packets"
+                self.send(data_packet(DATA0, bytes(48)))
+        assert timed[0][0] == timed[1][0], f"Timed packets in ticks {timed[0][0]} and {timed[1][0]}"
+        for (tick, actual), offset in zip(timed, (30000, 38000)):
+            assert abs(actual - offset) < 500, f"Timed packet at {actual} ns, not {offset}"
         self.check_timing()
         print("PASS: ten duplex microframes with feedback and bulk retry")
 

@@ -111,6 +111,24 @@ void check_async(chanend c_out[3], chanend c_in[3])
         expect("timed IN tick", (int)XUH_GetTransferTick(in), (int)tick);
         expect("timed OUT tick", (int)XUH_GetTransferTick(out), (int)tick);
     }
+
+    /* A bulk packet of 512 bytes that the peer refuses each time, and two
+     * timed packets 8 us apart in one microframe. The bulk packet takes
+     * 10 us: the host must not try it again between the two timed packets,
+     * or the second one has no time left. */
+    static uint8_t refused_bulk[512] __attribute__((aligned(4)));
+    for (unsigned i = 0; i < sizeof(refused_bulk); ++i)
+    {
+        refused_bulk[i] = (uint8_t)i;
+    }
+    unsigned mixed = XUH_GetNextTick() + 2;
+    expect("bulk for the peer to refuse", XUH_SubmitOut(bulk, refused_bulk, sizeof(refused_bulk)), 0);
+    expect("timed OUT with a refused bulk", XUH_SubmitIsoAt(out, audio_out, 48, mixed, 3000), 0);
+    expect("timed IN with a refused bulk", XUH_SubmitIsoAt(in, audio_in, 0, mixed, 3800), 0);
+    expect("timed OUT result with a refused bulk", collect(out), 0);
+    expect("timed IN result with a refused bulk", collect(in), 48);
+    expect("timed IN tick with a refused bulk", (int)XUH_GetTransferTick(in), (int)mixed);
+    expect("refused bulk result", collect(bulk), 0);
     printstrln("PASS: asynchronous transfers and service ticks");
     _Exit(0);
 }
