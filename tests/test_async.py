@@ -31,6 +31,12 @@ class AsyncDevice(HighSpeedDevice):
                 due.add(feedback)
             while due:
                 packet = self.next_token()
+                if packet == bulk and len(self.sof_starts) == 1 and (tick or bulk not in due):
+                    # The bulk packet is refused in microframe 0 each time
+                    # the host tries it again there
+                    assert self.receive(10) == data_packet(DATA0, bytes([1, 2, 3, 4]))
+                    self.send(bytes([NAK]))
+                    continue
                 assert len(self.sof_starts) == tick + 1, f"Missing transaction in tick {tick}"
                 assert packet in due, f"Unexpected packet in tick {tick}: {packet.hex()}"
                 due.remove(packet)

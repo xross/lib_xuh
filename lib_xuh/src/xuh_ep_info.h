@@ -22,6 +22,26 @@
  * position takes 14 instructions: 163 ns at the 85.7 MIPS that the manager
  * needs. */
 #define XUH_HS_OVERHEAD_TICKS 700
+
+/* At high speed, a control or bulk packet that the device refused (NAK, bad
+ * CRC or a repeated packet) is tried again in the same microframe, but not
+ * sooner than this time after it was refused: 10 us. A device is often ready
+ * a few microseconds late, and a wait for the next microframe costs it
+ * 125 us each time.
+ *
+ * The time is kept only in a microframe: each microframe starts with no
+ * slot refused, and a slot that was refused near the end of a microframe is
+ * tried again at the start of the next one. The host starts no control,
+ * bulk or interrupt transaction in the last 32 us of a microframe (a timed
+ * ISO packet can be later), but the transaction that is refused can start
+ * just before that and be a long OUT packet, so about 20 us is the
+ * shortest time between such a refusal and the next try. The default is less
+ * than that. A try in the same microframe also needs the time for one more
+ * transaction before those last 32 us. A time of 125 us or more gives one
+ * try in each microframe. */
+#ifndef XUH_HS_RETRY_TICKS
+#define XUH_HS_RETRY_TICKS 1000
+#endif
 #define XUH_SCAN_FREE_SLOTS   8
 #define XUH_SCAN_SLOT_TICKS   17
 
